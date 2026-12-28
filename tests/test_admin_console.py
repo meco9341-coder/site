@@ -1,0 +1,329 @@
+import os
+import re
+import sqlite3
+import tempfile
+import unittest
+import struct
+import zlib
+from unittest.mock import patch
+
+os.environ['SECRET_KEY']='test-secret-key-with-at-least-32-characters'
+os.environ['ADMIN_PASSWORD']='TestAdminPassword!2026'
+os.environ['APP_ENV']='test'
+
+from werkzeug.security import generate_password_hash
+from app import app as flask_app, get_db, init_db
+
+
+def png_image():
+    def chunk(kind,payload):
+        body=kind+payload
+        return struct.pack('>I',len(payload))+body+struct.pack('>I',zlib.crc32(body)&0xffffffff)
+    header=struct.pack('>IIBBBBB',1,1,8,6,0,0,0)
+    pixels=zlib.compress(b'\x00\xff\x00\x00\xff')
+    return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',header)+chunk(b'IDAT',pixels)+chunk(b'IEND',b'')
+
+
+class AdminConsoleTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir=tempfile.TemporaryDirectory()
+        self.db_path=os.path.join(self.temp_dir.name,'admin.sqlite3')
+        self.upload_dir=os.path.join(self.temp_dir.name,'uploads')
+        os.makedirs(self.upload_dir)
+        self.db_patch=patch('app.DB_PATH',self.db_path)
+        self.upload_patch=patch('app.UPLOAD_DIR',self.upload_dir)
+        self.db_patch.start()
+        self.upload_patch.start()
+        self.old_testing=flask_app.config.get('TESTING')
+        flask_app.config['TESTING']=False
+        with flask_app.app_context():
+            init_db()
+        self.client=flask_app.test_client()
+        self.login(self.client,'admin@batmanfarstop.local','TestAdminPassword!2026')
+
+    def tearDown(self):
+        flask_app.config['TESTING']=self.old_testing
+        self.db_patch.stop()
+        self.upload_patch.stop()
+        self.temp_dir.cleanup()
+
+    def csrf(self,response):
+        match=re.search(rb'name="csrf-token" content="([^"]+)"',response.data)
+        self.assertIsNotNone(match)
+        return match.group(1).decode()
+
+    def login(self,client,email,password):
+        page=client.get('/login')
+        response=client.post('/login',data={
+            'email':email,'password':password,'csrf_token':self.csrf(page),
+        })
+        self.assertEqual(response.status_code,302)
+        return response
+
+    def token_for_admin_post(self):
+        return self.csrf(self.client.get('/admin'))
+
+    def test_dashboard_uses_live_database_and_renders_zero_state(self):
+        response=self.client.get('/admin')
+        self.assertEqual(response.status_code,200)
+        self.assertIn(b'0.00 TL',response.data)
+        self.assertIn('Genel Bakış'.encode(),response.data)
+
+    def test_admin_console_pages_render(self):
+        for path in ('/admin/musteriler','/admin/bayiler','/admin/talepler','/admin/staff','/admin/audit','/admin/ayarlar'):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code,200)
+
+    def test_staff_routes_require_super_admin(self):
+        db_token=self.token_for_admin_post()
+        response=self.client.post('/admin/roles/create',data={
+            'csrf_token':db_token,'role_name':'Sipariş Görüntüleyici',
+            'role_key':'order_viewer','permissions':['dashboard','orders'],
+        })
+        self.assertEqual(response.status_code,302)
+        response=self.client.post('/admin/staff/create',data={
+            'csrf_token':self.token_for_admin_post(),'name':'Test Personel',
+            'email':'staff@example.test','password':'StrongStaffPassword!2026',
+            'admin_role':'order_viewer',
+        })
+        self.assertEqual(response.status_code,302)
+        staff_client=flask_app.test_client()
+        self.login(staff_client,'staff@example.test','StrongStaffPassword!2026')
+        self.assertEqual(staff_client.get('/admin/siparisler').status_code,200)
+        self.assertEqual(staff_client.get('/admin/urunler').status_code,403)
+        self.assertEqual(staff_client.get('/admin/staff').status_code,403)
+        self.assertEqual(staff_client.get('/admin/audit').status_code,403)
+        change_role=self.client.post('/admin/staff/{}/rol'.format(self._staff_id('staff@example.test')),data={
+            'csrf_token':self.token_for_admin_post(),'admin_role':'product_stock_staff',
+        })
+        self.assertEqual(change_role.status_code,302)
+        self.assertEqual(staff_client.get('/admin/urunler').status_code,200)
+        self.assertEqual(staff_client.get('/admin/siparisler').status_code,403)
+
+    def _staff_id(self,email):
+        with flask_app.app_context():
+            return get_db().execute('SELECT id FROM users WHERE email=?',(email,)).fetchone()['id']
+
+    def test_non_super_admin_cannot_grant_self_privileges(self):
+        with flask_app.app_context():
+            user_id=get_db().execute(
+                "INSERT INTO users(name,email,password,role,admin_role) VALUES (?,?,?,'staff','order_staff')",
+                ('Limited','limited@example.test',generate_password_hash('LimitedPassword!2026')),
+            ).lastrowid
+            get_db().commit()
+        limited=flask_app.test_client()
+        self.login(limited,'limited@example.test','LimitedPassword!2026')
+        token=self.csrf(limited.get('/admin'))
+        response=limited.post('/admin/roles/order_staff',data={
+            'csrf_token':token,'role_name':'Süper Admin','permissions':['staff','audit'],
+        })
+        self.assertEqual(response.status_code,403)
+        with flask_app.app_context():
+            current=get_db().execute('SELECT admin_role FROM users WHERE id=?',(user_id,)).fetchone()
+            self.assertEqual(current['admin_role'],'order_staff')
+
+    def test_dealer_discount_is_bounded_and_audited(self):
+        with flask_app.app_context():
+            user_id=get_db().execute(
+                "INSERT INTO users(name,email,password,role,dealer_status) VALUES (?,?,?,'dealer','pending')",
+                ('Bayii','dealer@example.test',generate_password_hash('DealerPassword!2026')),
+            ).lastrowid
+            get_db().commit()
+        token=self.token_for_admin_post()
+        bad=self.client.post('/admin/bayi/{}/discount'.format(user_id),data={
+            'csrf_token':token,'discount':'81',
+        })
+        self.assertEqual(bad.status_code,400)
+        good=self.client.post('/admin/bayi/{}/discount'.format(user_id),data={
+            'csrf_token':token,'discount':'18.5',
+        })
+        self.assertEqual(good.status_code,302)
+        with flask_app.app_context():
+            user=get_db().execute('SELECT dealer_discount FROM users WHERE id=?',(user_id,)).fetchone()
+            audit=get_db().execute(
+                "SELECT action FROM admin_audit_logs WHERE entity='user' AND entity_id=? ORDER BY id DESC LIMIT 1",
+                (str(user_id),),
+            ).fetchone()
+            self.assertEqual(user['dealer_discount'],18.5)
+            self.assertEqual(audit['action'],'dealer_discount')
+
+    def test_product_copy_is_inactive_unique_and_preserves_gallery_and_fitment(self):
+        image_name='source-image.png'
+        with open(os.path.join(self.upload_dir,image_name),'wb') as image_file:
+            image_file.write(png_image())
+        with flask_app.app_context():
+            db=get_db()
+            category_id=db.execute('SELECT id FROM categories LIMIT 1').fetchone()['id']
+            product_id=db.execute(
+                'INSERT INTO products(name,code,stock_code,barcode,category_id,brand,description,specs,price,stock,image,active,dealer_discount,is_featured,is_new,warranty,min_stock) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,1,20,1,1,?,2)',
+                ('Original part','SKU-ORIGINAL','STOCK-ORIGINAL','EAN-ORIGINAL',category_id,'BMW','Description','Specs',100,8,image_name,'2 years'),
+            ).lastrowid
+            db.execute(
+                'INSERT INTO product_images(product_id,image_path,sort_order,is_primary) VALUES (?,?,0,1)',
+                (product_id,image_name),
+            )
+            db.execute(
+                'INSERT INTO product_compatibility(product_id,vehicle_brand,vehicle_model,body_code,year_from,year_to) VALUES (?,?,?,?,?,?)',
+                (product_id,'BMW','3 Serisi','F30',2012,2018),
+            )
+            db.commit()
+        response=self.client.post('/admin/urun/{}/kopyala'.format(product_id),data={
+            'csrf_token':self.token_for_admin_post(),
+        })
+        self.assertEqual(response.status_code,302)
+        with flask_app.app_context():
+            duplicate=get_db().execute(
+                'SELECT * FROM products WHERE name=?',('Original part (Kopya)',)
+            ).fetchone()
+            self.assertIsNotNone(duplicate)
+            self.assertEqual((duplicate['active'],duplicate['stock'],duplicate['code'],duplicate['barcode']),(0,0,None,None))
+            self.assertEqual((duplicate['brand'],duplicate['description'],duplicate['specs']),( 'BMW','Description','Specs'))
+            image_row=get_db().execute(
+                'SELECT image_path FROM product_images WHERE product_id=?',(duplicate['id'],)
+            ).fetchone()
+            all_images=[tuple(row) for row in get_db().execute('SELECT * FROM product_images')]
+            self.assertIsNotNone(image_row,'Copied gallery missing: {}; source={}'.format(
+                all_images,tuple(get_db().execute('SELECT image FROM products WHERE id=?',(product_id,)).fetchone()),
+            ))
+            new_image=image_row['image_path']
+            compatibility=get_db().execute(
+                'SELECT body_code,year_from,year_to FROM product_compatibility WHERE product_id=?',
+                (duplicate['id'],),
+            ).fetchone()
+            self.assertNotEqual(new_image,image_name)
+            self.assertTrue(os.path.isfile(os.path.join(self.upload_dir,new_image)))
+            self.assertEqual(tuple(compatibility),('F30',2012,2018))
+            audit=get_db().execute(
+                "SELECT action FROM admin_audit_logs WHERE entity_id=? AND action='product_duplicated'",
+                (str(duplicate['id']),),
+            ).fetchone()
+            self.assertIsNotNone(audit)
+
+    def test_order_status_update_is_recorded_in_immutable_audit(self):
+        with flask_app.app_context():
+            order_id=get_db().execute(
+                "INSERT INTO orders(order_no,name,phone,subtotal,total,status,payment_status,stock_state) "
+                "VALUES ('BFS-ADMIN-TEST','Admin test','05550000000',100,100,'Ödeme Bekleniyor','pending','legacy')"
+            ).lastrowid
+            get_db().commit()
+        response=self.client.post('/admin/siparis/{}/durum'.format(order_id),data={
+            'csrf_token':self.token_for_admin_post(),
+            'status':'Ödeme Kontrol Ediliyor','note':'Dekont kontrolü',
+        })
+        self.assertEqual(response.status_code,302)
+        with flask_app.app_context():
+            order=get_db().execute('SELECT status,payment_status FROM orders WHERE id=?',(order_id,)).fetchone()
+            log=get_db().execute(
+                "SELECT old_value,new_value FROM admin_audit_logs WHERE action='order_status_changed' AND entity_id=?",
+                (str(order_id),),
+            ).fetchone()
+            self.assertEqual((order['status'],order['payment_status']),('Ödeme Kontrol Ediliyor','checking'))
+            self.assertIn('Ödeme Bekleniyor',log['old_value'])
+            self.assertIn('Dekont kontrolü',log['new_value'])
+
+    def test_admin_can_only_write_allowlisted_safe_site_settings(self):
+        token=self.token_for_admin_post()
+        rejected=self.client.post('/admin/ayarlar',data={
+            'csrf_token':token,'map_url':'javascript:alert(1)',
+        })
+        self.assertEqual(rejected.status_code,400)
+        saved=self.client.post('/admin/ayarlar',data={
+            'csrf_token':self.token_for_admin_post(),
+            'business_name':'BFS Test','map_url':'https://maps.example.test/place',
+            'unapproved_setting':'must-not-be-saved',
+        })
+        self.assertEqual(saved.status_code,302)
+        with flask_app.app_context():
+            settings={r['key']:r['value'] for r in get_db().execute('SELECT * FROM settings')}
+            self.assertEqual(settings['business_name'],'BFS Test')
+            self.assertNotIn('unapproved_setting',settings)
+            log=get_db().execute(
+                "SELECT action FROM admin_audit_logs WHERE action='site_settings_updated'"
+            ).fetchone()
+            self.assertIsNotNone(log)
+
+    def test_audit_records_cannot_be_updated_or_deleted(self):
+        with flask_app.app_context():
+            get_db().execute(
+                "INSERT INTO admin_audit_logs(actor_name,action,entity) VALUES ('admin','test','test')"
+            )
+            get_db().commit()
+            with self.assertRaises(sqlite3.IntegrityError):
+                get_db().execute("UPDATE admin_audit_logs SET action='changed' WHERE action='test'")
+            with self.assertRaises(sqlite3.IntegrityError):
+                get_db().execute("DELETE FROM admin_audit_logs WHERE action='test'")
+            get_db().rollback()
+
+    def create_repair(self,client,with_photo=False):
+        page=client.get('/tamir-talebi')
+        data={
+            'csrf_token':self.csrf(page),'name':'Müşteri Test','phone':'05550000000',
+            'brand':'BMW','model':'3 Serisi','model_year':'2015',
+            'repair_type':'Far','issue':'Far içinde buğu var','preference':'WhatsApp',
+        }
+        if with_photo:
+            data['photo']=(__import__('io').BytesIO(png_image()),'headlamp.png')
+        response=client.post('/tamir-talebi',data=data,content_type='multipart/form-data')
+        self.assertEqual(response.status_code,302)
+        return response.headers['Location']
+
+    def test_repair_tracking_token_is_unpredictable_and_limits_exposed_data(self):
+        public=flask_app.test_client()
+        tracking_path=self.create_repair(public)
+        self.assertRegex(tracking_path,r'^/tamir-takip/[A-Za-z0-9_-]{40,}$')
+        response=public.get(tracking_path)
+        self.assertEqual(response.status_code,200)
+        self.assertIn(b'TMR-',response.data)
+        self.assertNotIn(b'05550000000',response.data)
+        self.assertEqual(public.get('/tamir-takip/not-a-valid-token').status_code,404)
+
+    def test_repair_photo_is_private_and_available_to_authorized_admin(self):
+        public=flask_app.test_client()
+        self.create_repair(public,with_photo=True)
+        with flask_app.app_context():
+            photo=get_db().execute('SELECT photo FROM repairs ORDER BY id DESC LIMIT 1').fetchone()['photo']
+        path='/static/uploads/'+photo
+        self.assertEqual(public.get(path).status_code,403)
+        response=self.client.get(path)
+        self.assertEqual(response.status_code,200)
+        response.close()
+
+    def test_repair_status_change_creates_history_and_audit(self):
+        public=flask_app.test_client()
+        tracking_path=self.create_repair(public)
+        with flask_app.app_context():
+            repair_id=get_db().execute('SELECT id FROM repairs ORDER BY id DESC LIMIT 1').fetchone()['id']
+        response=self.client.post('/admin/talep/{}/durum'.format(repair_id),data={
+            'csrf_token':self.token_for_admin_post(),
+            'status':'İnceleniyor','note':'Atölyede kontrol edildi',
+        })
+        self.assertEqual(response.status_code,302)
+        status=public.get(tracking_path)
+        self.assertIn('İnceleniyor'.encode(),status.data)
+        with flask_app.app_context():
+            history=get_db().execute(
+                'SELECT from_status,to_status,note FROM repair_status_history WHERE repair_id=? ORDER BY id DESC LIMIT 1',
+                (repair_id,),
+            ).fetchone()
+            audit=get_db().execute(
+                "SELECT action FROM admin_audit_logs WHERE entity='repair' AND entity_id=? ORDER BY id DESC LIMIT 1",
+                (str(repair_id),),
+            ).fetchone()
+            self.assertEqual(history['to_status'],'İnceleniyor')
+            self.assertEqual(history['note'],'Atölyede kontrol edildi')
+            self.assertEqual(audit['action'],'repair_status_changed')
+
+    def test_repair_status_rejects_unknown_value(self):
+        public=flask_app.test_client()
+        self.create_repair(public)
+        with flask_app.app_context():
+            repair_id=get_db().execute('SELECT id FROM repairs ORDER BY id DESC LIMIT 1').fetchone()['id']
+        response=self.client.post('/admin/talep/{}/durum'.format(repair_id),data={
+            'csrf_token':self.token_for_admin_post(),'status':'Arka Kapı','note':'',
+        })
+        self.assertEqual(response.status_code,400)
+
+
+if __name__=='__main__':
+    unittest.main()

@@ -1,0 +1,27 @@
+{% extends 'admin/base.html' %}
+{% block content %}
+<h1>Stok Hareket Geçmişi</h1>
+<div class="table-wrap panel">
+  <table class="table">
+    <thead><tr><th>Tarih</th><th>Ürün</th><th>Stok kodu</th><th>İşlem</th><th>Değişim</th><th>Önce</th><th>Sonra</th><th>Sipariş</th><th>Yönetici</th><th>Not</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>{{row.created_at}}</td>
+        <td>{{row.product_name}}</td>
+        <td>{{row.product_code or '-'}}</td>
+        <td>{{movement_labels.get(row.movement_type,row.movement_type)}}</td>
+        <td>{{'+' if row.quantity_delta>0 else ''}}{{row.quantity_delta}}</td>
+        <td>{{row.stock_before}}</td>
+        <td>{{row.stock_after}}</td>
+        <td>{{row.order_id or '-'}}</td>
+        <td>{{row.actor_name or 'Sistem'}}</td>
+        <td>{{row.notes or '-'}}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="10">Henüz stok hareketi bulunmuyor.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

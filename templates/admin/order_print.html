@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="tr">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{order.order_no}} · Sipariş çıktısı</title><link rel="stylesheet" href="{{url_for('static',filename='admin.css')}}"></head>
+<body class="print-body">
+<main class="print-page">
+  <header class="print-header"><div><p class="admin-eyebrow">BATMAN FAR STOP DÜNYASI</p><h1>Sipariş çıktısı</h1></div><strong>{{order.order_no}}</strong></header>
+  <div class="print-grid"><section><h2>Müşteri bilgileri</h2><p>{{order.name or 'Misafir'}}<br>{{order.phone or ''}}<br>{{order.customer_email or ''}}</p><p>{{order.city or ''}}<br>{{order.address or ''}}</p></section><section><h2>Sipariş bilgileri</h2><p>Tarih: {{order.created_at}}<br>Tür: {{'Bayi' if order.buyer_type=='dealer' else 'Normal müşteri'}}<br>Ödeme yöntemi: Havale / EFT<br>Ödeme: {{payment_status_label(order.payment_status)}}<br>Durum: {{order.status}}</p></section></div>
+  {% if order.customer_note %}<p><strong>Müşteri notu:</strong> {{order.customer_note}}</p>{% endif %}
+  <table class="print-table"><thead><tr><th>Ürün</th><th>Kod</th><th>Adet</th><th>Liste fiyatı</th><th>İskonto</th><th>Birim fiyat</th><th>Toplam</th></tr></thead><tbody>
+    {% for item in items %}<tr><td>{{item.name}}</td><td>{{item.product_code or '—'}}</td><td>{{item.quantity}}</td><td>{{'%.2f'|format(item.list_unit_price or item.unit_price)}} TL</td><td>%{{'%.2f'|format(item.discount_percent or 0)}}</td><td>{{'%.2f'|format(item.unit_price)}} TL</td><td>{{'%.2f'|format(item.unit_price*item.quantity)}} TL</td></tr>{% endfor %}
+  </tbody></table>
+  <div class="print-total"><p>Ara toplam: {{'%.2f'|format(order.subtotal or order.total)}} TL</p><p>İndirim: -{{'%.2f'|format(order.discount_total or 0)}} TL</p><h2>Ödenecek: {{'%.2f'|format(order.total)}} TL</h2></div>
+  <section class="print-bank"><h2>Havale / EFT</h2><p>{{settings.bank_name or ''}} · {{settings.account_name or ''}}</p><p>{{settings.iban or ''}}</p>{% if settings.transfer_note %}<p>{{settings.transfer_note}}</p>{% endif %}</section>
+  <button class="no-print btn primary" onclick="window.print()">Yazdır / PDF olarak kaydet</button>
+</main>
+</body>
+</html>

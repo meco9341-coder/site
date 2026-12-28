@@ -1,0 +1,56 @@
+{% extends 'admin/base.html' %}
+{% block content %}
+<div class="section-head admin-page-heading">
+  <div><p class="eyebrow">KATALOG VE ENVANTER</p><h1>Ürün yönetimi</h1></div>
+  <div class="admin-product-links"><a class="btn primary" href="/admin/urun/yeni">Yeni ürün ekle</a><a class="btn outline" href="/admin/kategoriler">Kategori yönetimi</a></div>
+</div>
+<section class="panel product-import-panel">
+  <div><p class="eyebrow">TOPLU AKTARIM</p><h2>CSV / Excel ürün içe aktar</h2><p>Dosya önce önizlenir; mevcut ürünler varsayılan olarak değiştirilmez.</p></div>
+  <form class="import-upload-form" method="post" enctype="multipart/form-data" action="{{url_for('preview_product_import')}}">
+    <input type="file" name="file" accept=".csv,.xlsx" required>
+    <button class="btn primary">Dosyayı önizle</button>
+  </form>
+  <div class="template-links"><a href="{{url_for('product_import_csv_template')}}">CSV şablonu indir</a><a href="{{url_for('product_import_xlsx_template')}}">Excel şablonu indir</a></div>
+</section>
+<div class="table-wrap panel">
+  <table class="table admin-products-table">
+    <thead><tr><th>SKU / Stok kodu</th><th>Ürün</th><th>Fiyat</th><th>Stok</th><th>Stok işlemi</th><th>Durum / etiket</th><th>Yönetim</th></tr></thead>
+    <tbody>
+      {% for p in products %}
+      <tr>
+        <td>{{p.code or '-'}}<br><small>{{p.stock_code or '-'}}</small>{% if p.barcode %}<br><small>EAN {{p.barcode}}</small>{% endif %}</td>
+        <td><strong>{{p.name}}</strong><br><small>{{p.category or 'Kategorisiz'}}{% if p.brand %} · {{p.brand}}{% endif %}</small></td>
+        <td>{{'%.2f'|format(p.price)}} TL{% if p.dealer_discount is not none %}<br><small>Bayi iskontosu %{{'%.2f'|format(p.dealer_discount)}}</small>{% endif %}</td>
+        <td>{{p.stock}} — {{stock_status(p)}}</td>
+        <td>
+          <form method="post" action="/admin/urun/{{p.id}}/stok-ayarlari" class="stock-settings-form">
+            <input name="stock_code" value="{{p.stock_code or p.code or ''}}" placeholder="Stok kodu">
+            <input type="number" name="min_stock" min="0" value="{{p.min_stock}}" aria-label="Minimum stok seviyesi">
+            <button>Kaydet</button>
+          </form>
+          <form method="post" action="/admin/urun/{{p.id}}/stok" class="stock-adjust-form">
+            <select name="adjustment"><option value="increase">Artır</option><option value="decrease">Azalt</option></select>
+            <input type="number" name="quantity" min="1" required placeholder="Adet">
+            <input name="notes" placeholder="İşlem notu">
+            <button>Stok işle</button>
+          </form>
+        </td>
+        <td>{{'Satışa kapalı' if not p.active else stock_status(p)}}{% if p.is_featured %}<br><small>Öne çıkan</small>{% endif %}{% if p.is_new %}<br><small>Yeni</small>{% endif %}</td>
+        <td class="product-admin-actions">
+          <a class="btn outline" href="/admin/urun/{{p.id}}/duzenle">Düzenle</a>
+          <form method="post" action="/admin/urun/{{p.id}}/kopyala"><button class="btn ghost">Kopyala</button></form>
+          {% if p.active %}
+          <form method="post" action="/admin/urun/{{p.id}}/sil"><button class="btn ghost">Satışa kapat</button></form>
+          {% else %}
+          <form method="post" action="/admin/urun/{{p.id}}/satisa-ac"><button class="btn ghost">Satışa aç</button></form>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7">Henüz ürün eklenmemiş.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p><a class="btn outline" href="/admin/stok-hareketleri">Stok hareket geçmişi</a></p>
+{% endblock %}

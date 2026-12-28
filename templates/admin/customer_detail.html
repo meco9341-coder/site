@@ -1,0 +1,24 @@
+{% extends 'admin/base.html' %}
+{% block title %}{{'Bayi' if dealer_detail|default(false) else 'Müşteri'}} · {{customer.name}}{% endblock %}
+{% block content %}
+<div class="admin-page-heading"><div><a href="{{'/admin/bayiler' if dealer_detail|default(false) else '/admin/musteriler'}}">← Listeye dön</a><p class="admin-eyebrow">{{'BAYİ PROFİLİ' if dealer_detail|default(false) else 'MÜŞTERİ PROFİLİ'}}</p><h1>{{customer.company or customer.name}}</h1></div>
+  {% if customer.role in ['customer','dealer'] %}<form method="post" action="/admin/musteri/{{customer.id}}/aktiflik"><button class="btn {{'ghost' if customer.active else 'primary'}}">{{'Hesabı pasifleştir' if customer.active else 'Hesabı aktifleştir'}}</button></form>{% endif %}
+</div>
+<div class="admin-metric-grid customer-summary">
+  <div class="admin-metric-card"><span>Hesap durumu</span><strong>{{'Aktif' if customer.active else 'Pasif'}}</strong><small>{{customer.dealer_status if customer.role=='dealer' else 'Normal müşteri'}}</small></div>
+  <div class="admin-metric-card"><span>Sipariş sayısı</span><strong>{{totals.count}}</strong><small>Geçmiş kayıtlar</small></div>
+  <div class="admin-metric-card"><span>Toplam alışveriş</span><strong>{{'%.2f'|format(totals.amount)}} TL</strong><small>İptal siparişler hariç</small></div>
+  {% if customer.role=='dealer' %}<div class="admin-metric-card"><span>Bayi iskontosu</span><strong>%{{'%.2f'|format(customer.dealer_discount or 0)}}</strong><small>Onaylı ve aktif bayiler için</small></div>{% endif %}
+</div>
+<section class="admin-section admin-chart-grid customer-detail-grid">
+  <article class="admin-panel"><h2>İletişim ve firma bilgileri</h2><dl class="admin-details">
+    <dt>Yetkili</dt><dd>{{customer.name}}</dd><dt>E-posta</dt><dd>{{customer.email}}</dd><dt>Telefon</dt><dd>{{customer.phone or '—'}}</dd>
+    <dt>Adres</dt><dd>{{customer.address or '—'}}{% if customer.city %}, {{customer.city}}{% endif %}</dd>
+    <dt>Vergi dairesi</dt><dd>{{customer.tax_office or '—'}}</dd><dt>Vergi numarası</dt><dd>{{customer.tax_number or '—'}}</dd>
+    <dt>Kayıt tarihi</dt><dd>{{customer.created_at or 'Tarih kaydı yok'}}</dd>
+  </dl></article>
+  <article class="admin-panel"><h2>Sipariş geçmişi</h2><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Sipariş</th><th>Tarih</th><th>Durum</th><th>Tutar</th></tr></thead><tbody>
+    {% for order in orders %}<tr><td><a href="/admin/siparis/{{order.id}}">{{order.order_no}}</a></td><td>{{order.created_at}}</td><td>{{order.status}}</td><td>{{'%.2f'|format(order.total)}} TL</td></tr>{% else %}<tr><td colspan="4" class="admin-empty-note">Sipariş bulunmuyor.</td></tr>{% endfor %}
+  </tbody></table></div></article>
+</section>
+{% endblock %}

@@ -1,0 +1,34 @@
+{% extends 'base.html' %}
+{% block title %}Ürün Kataloğu | Batman Far Stop Dünyası{% endblock %}
+{% block content %}
+<section class="page catalog-page">
+  <div class="page-head"><p class="eyebrow">OTOMOTİV AYDINLATMA</p><h1>Ürün Kataloğu</h1><p>Aracınıza uygun far, stop ve aydınlatma parçalarını bulun.</p></div>
+  <details class="catalog-filters" open>
+    <summary>Arama ve filtreler</summary>
+    <form method="get" action="/urunler" class="catalog-filter-form">
+      <label class="catalog-search">Ürün ara<input name="q" value="{{request.args.get('q','')}}" placeholder="Ürün, SKU, barkod veya marka"></label>
+      <label>Kategori<select name="category"><option value="">Tüm kategoriler</option>{% for category in categories %}<option value="{{category.id}}" {% if selected_category==category.id|string or selected_category==category.name %}selected{% endif %}>{{category.name}}</option>{% endfor %}</select></label>
+      <label>Ürün markası<select name="brand"><option value="">Tüm markalar</option>{% for brand_row in brands %}<option value="{{brand_row.brand}}" {% if selected_brand==brand_row.brand %}selected{% endif %}>{{brand_row.brand}}</option>{% endfor %}</select></label>
+      <label>Araç markası<select name="car_brand" id="car-brand"><option value="">Tüm araçlar</option>{% for vehicle in vehicle_brands %}<option value="{{vehicle.vehicle_brand}}" {% if selected_car_brand==vehicle.vehicle_brand %}selected{% endif %}>{{vehicle.vehicle_brand}}</option>{% endfor %}</select></label>
+      <label>Araç modeli<select name="car_model"><option value="">Tüm modeller</option>{% for vehicle in vehicle_models %}<option value="{{vehicle.vehicle_model}}" {% if selected_car_model==vehicle.vehicle_model %}selected{% endif %}>{{vehicle.vehicle_model}}</option>{% endfor %}</select></label>
+      <label>Kasa kodu<select name="body_code"><option value="">Tüm kasalar</option>{% for vehicle in vehicle_bodies %}<option value="{{vehicle.body_code}}" {% if selected_body_code==vehicle.body_code %}selected{% endif %}>{{vehicle.body_code}}</option>{% endfor %}</select></label>
+      <label>En düşük fiyat<input name="min_price" type="number" step="0.01" min="0" value="{{request.args.get('min_price','')}}"></label>
+      <label>En yüksek fiyat<input name="max_price" type="number" step="0.01" min="0" value="{{request.args.get('max_price','')}}"></label>
+      <label>Stok durumu<select name="stock"><option value="">Tüm stok durumları</option><option value="in_stock" {% if selected_stock=='in_stock' %}selected{% endif %}>Stokta</option><option value="low_stock" {% if selected_stock=='low_stock' %}selected{% endif %}>Son ürünler</option><option value="out_of_stock" {% if selected_stock=='out_of_stock' %}selected{% endif %}>Stokta yok</option></select></label>
+      <label>Ürün etiketi<select name="new"><option value="">Tüm ürünler</option><option value="1" {% if selected_new=='1' %}selected{% endif %}>Yeni ürünler</option></select></label>
+      <label>Sıralama<select name="sort"><option value="newest" {% if selected_sort=='newest' %}selected{% endif %}>En yeni</option><option value="best_selling" {% if selected_sort=='best_selling' %}selected{% endif %}>Çok satanlar</option><option value="price_asc" {% if selected_sort=='price_asc' %}selected{% endif %}>En düşük fiyat</option><option value="price_desc" {% if selected_sort=='price_desc' %}selected{% endif %}>En yüksek fiyat</option></select></label>
+      <div class="catalog-filter-actions"><button class="btn primary">Ürünleri filtrele</button><a class="btn outline" href="/urunler">Filtreleri temizle</a></div>
+    </form>
+  </details>
+  <div class="catalog-results-heading"><p><strong>{{products|length}}</strong> ürün listeleniyor</p>{% if user and user.role=='dealer' and user.dealer_status=='approved' %}<small>Bayi fiyatları hesabınıza özel gösterilir.</small>{% endif %}</div>
+  <div class="product-grid catalog-product-grid">
+    {% for p in products %}{% include 'product_card.html' %}
+    {% else %}<div class="empty" style="grid-column:1/-1">Bu kriterlere uygun ürün bulunamadı. Filtrelerinizi değiştirip tekrar deneyin.</div>{% endfor %}
+  </div>
+</section>
+<script>
+const filtersPanel=document.querySelector('.catalog-filters');
+const updateFilterPanel=()=>{if(window.innerWidth<=760)filtersPanel.removeAttribute('open');else filtersPanel.setAttribute('open','')};
+updateFilterPanel();window.addEventListener('resize',updateFilterPanel);
+</script>
+{% endblock %}

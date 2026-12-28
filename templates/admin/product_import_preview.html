@@ -1,0 +1,42 @@
+{% extends 'admin/base.html' %}
+{% block content %}
+<p><a href="/admin/urunler">← Ürün yönetimine dön</a></p>
+<h1>Ürün aktarım önizlemesi</h1>
+{% if result %}
+<div class="notice import-result">Aktarım tamamlandı: {{result.created}} yeni ürün, {{result.updated}} güncelleme, {{result.skipped}} atlanan satır.</div>
+{% elif imported %}
+<div class="notice">Bu aktarım daha önce uygulanmış.</div>
+{% else %}
+<p>{{valid_count}} geçerli satır · {{error_count}} hatalı satır · {{existing_count}} mevcut SKU</p>
+{% endif %}
+<div class="table-wrap panel">
+  <table class="table import-preview-table">
+    <thead><tr><th>Satır</th><th>Ürün / SKU</th><th>Kategori</th><th>Fiyat</th><th>Stok</th><th>Durum / uyarılar</th></tr></thead>
+    <tbody>
+      {% for row in preview %}
+      <tr class="{% if row.issues %}import-row-error{% endif %}">
+        <td>{{row.row_number}}</td>
+        <td>{{row.fields.name}}<br><small>{{row.fields.code}}</small></td>
+        <td>{% if row.fields.category_id %}{% for category in categories %}{% if category.id==row.fields.category_id %}{{category.name}}{% endif %}{% endfor %}{% else %}—{% endif %}</td>
+        <td>{{'%.2f'|format(row.fields.price)}} TL</td>
+        <td>{{row.fields.stock}}</td>
+        <td>
+          {% if row.existing_id %}<span>SKU mevcut (ürün #{{row.existing_id}})</span>{% endif %}
+          {% for issue in row.issues %}<p class="import-error">{{issue}}</p>{% endfor %}
+          {% if not row.issues and not row.existing_id %}<span>Yeni ürün</span>{% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6">Dosyada aktarılabilir satır bulunamadı.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if not imported %}
+<form class="panel import-apply-form" method="post" action="{{url_for('apply_product_import',batch_id=batch_id)}}">
+  {% if existing_count %}<label><input type="checkbox" name="update_existing"> SKU’su eşleşen ürünleri kontrollü olarak güncelle (stok değişiklikleri hareket geçmişine yazılır)</label>{% endif %}
+  <p>Hatalı satırlar atlanır; diğer geçerli satırlar tek atomik işlemde uygulanır. SKU çakışmaları tekrar kontrol edilir.</p>
+  <button class="btn primary" {% if not valid_count %}disabled{% endif %}>Geçerli satırları içe aktar</button>
+</form>
+{% endif %}
+{% endblock %}

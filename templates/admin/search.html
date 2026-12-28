@@ -1,0 +1,10 @@
+{% extends 'admin/base.html' %}
+{% block title %}Panel Araması{% endblock %}
+{% block content %}
+<div class="admin-page-heading"><div><p class="admin-eyebrow">HIZLI ERİŞİM</p><h1>Arama sonuçları</h1><p>{{query or 'Arama yapmak için üstteki alanı kullanın.'}}</p></div></div>
+<div class="admin-chart-grid">
+  {% if 'products' in admin_permissions %}<section class="admin-panel"><h2>Ürünler</h2>{% for item in products %}<p><a href="/admin/urun/{{item.id}}/duzenle">{{item.name}}</a> <small>{{item.code or item.stock_code}}</small></p>{% else %}<p class="admin-empty-note">Ürün eşleşmesi yok.</p>{% endfor %}</section>{% endif %}
+  {% if 'orders' in admin_permissions %}<section class="admin-panel"><h2>Siparişler</h2>{% for item in orders %}<p><a href="/admin/siparis/{{item.id}}">{{item.order_no}}</a> · {{item.name}} · {{item.status}}</p>{% else %}<p class="admin-empty-note">Sipariş eşleşmesi yok.</p>{% endfor %}</section>{% endif %}
+  {% if 'customers' in admin_permissions %}<section class="admin-panel"><h2>Müşteri ve bayiler</h2>{% for item in customers %}<p><a href="{{'/admin/bayi/' if item.role=='dealer' else '/admin/musteri/'}}{{item.id}}">{{item.name}}</a> · {{item.phone or item.email}}</p>{% else %}<p class="admin-empty-note">Müşteri eşleşmesi yok.</p>{% endfor %}</section>{% endif %}
+</div>
+{% endblock %}

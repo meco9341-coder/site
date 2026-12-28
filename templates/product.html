@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+{% block title %}{{p.name}} | Batman Far Stop Dünyası{% endblock %}
+{% block content %}
+<section class="page product-detail-page">
+  <div class="product-detail-layout">
+    <div class="product-gallery">
+      <div class="product-main-image-wrap">
+        {% if gallery %}
+        <img id="product-main-image" class="product-main-image" src="/static/uploads/{{gallery[0].image_path}}" alt="{{p.name}}" title="Yakınlaştırmak için tıklayın">
+        {% else %}<div class="image-placeholder product-main-placeholder">ÜRÜN FOTOĞRAFI</div>{% endif %}
+        {% if p.is_new %}<span class="product-badge new-badge">YENİ ÜRÜN</span>{% endif %}
+        {% if p.is_featured %}<span class="product-badge featured-badge">ÖNE ÇIKAN</span>{% endif %}
+      </div>
+      {% if gallery|length>1 %}<div class="product-thumbnails">{% for image in gallery %}<button type="button" class="product-thumbnail {% if loop.first %}selected{% endif %}" data-src="/static/uploads/{{image.image_path}}" aria-label="Ürün görseli {{loop.index}}"><img src="/static/uploads/{{image.image_path}}" alt="{{p.name}} - {{loop.index}}" loading="lazy"></button>{% endfor %}</div>{% endif %}
+    </div>
+    <div class="product-detail-summary">
+      <p class="eyebrow">{{p.category or 'OTOMOTİV AYDINLATMA'}}{% if p.brand %} · {{p.brand}}{% endif %}</p>
+      <h1>{{p.name}}</h1>
+      <p class="product-sku">SKU / Ürün kodu: <strong>{{p.code or p.stock_code or '-'}}</strong>{% if p.barcode %}<span> · Barkod: {{p.barcode}}</span>{% endif %}</p>
+      <p class="product-stock-status"><span class="stock {% if p.stock<=0 %}out{% elif p.stock<=p.min_stock %}low{% endif %}">{{stock_status(p)}}</span><span>{{p.stock}} adet stokta</span></p>
+      <div class="product-detail-price">
+        {% if p.price and p.price>0 %}
+          {% if user and user.role=='dealer' and user.dealer_status=='approved' %}
+          <del>{{'%.2f'|format(p.price)}} TL</del><strong>{{'%.2f'|format(effective_price(p,user))}} TL</strong>
+          <small>Bayi fiyatınız · %{{'%.2f'|format(dealer_discount_percent(user,p))}} iskonto</small>
+          {% else %}<strong>{{'%.2f'|format(p.price)}} TL</strong>{% endif %}
+        {% else %}<strong>Fiyat için bilgi alın</strong>{% endif %}
+      </div>
+      {% if p.stock>0 and p.active %}
+      <form class="product-purchase-form" method="post" action="/cart/add/{{p.id}}">
+        <label>Adet<input type="number" name="quantity" value="1" min="1" max="{{p.stock}}"></label>
+        <button class="btn primary">Sepete ekle</button>
+      </form>
+      {% else %}<button class="btn ghost" disabled>Şu anda stokta yok</button>{% endif %}
+      <a class="btn outline product-whatsapp" target="_blank" rel="noopener" href="https://wa.me/{{settings.whatsapp}}?text={{('Ürün hakkında bilgi almak istiyorum: '+p.name+' - '+request.url)|urlencode}}">WhatsApp ile bilgi al</a>
+      <p class="product-description">{{p.description or 'Detaylı ürün bilgisi için bizimle iletişime geçin.'}}</p>
+      {% if p.warranty %}<p class="product-warranty"><strong>Garanti:</strong> {{p.warranty}}</p>{% endif %}
+    </div>
+  </div>
+  <div class="product-detail-sections">
+    <section class="panel"><p class="eyebrow">ÜRÜN DETAYI</p><h2>Teknik özellikler</h2><div class="product-specification">{{p.specs or 'Bu ürün için teknik açıklama henüz eklenmemiş.'}}</div></section>
+    <section class="panel"><p class="eyebrow">ARAÇ UYUMU</p><h2>Uyumlu araçlar</h2>
+      {% if compatibility %}
+      <div class="table-wrap"><table class="table"><thead><tr><th>Marka / model</th><th>Kasa</th><th>Model yılı</th><th>Far tipi</th><th>Ampul</th><th>Soket</th></tr></thead><tbody>
+      {% for vehicle in compatibility %}<tr><td><strong>{{vehicle.vehicle_brand}} {{vehicle.vehicle_model}}</strong></td><td>{{vehicle.body_code or '—'}}</td><td>{% if vehicle.year_from or vehicle.year_to %}{{vehicle.year_from or '—'}}–{{vehicle.year_to or '—'}}{% else %}—{% endif %}</td><td>{{vehicle.headlight_type or '—'}}</td><td>{{vehicle.bulb_type or '—'}}</td><td>{{vehicle.socket_type or '—'}}</td></tr>{% endfor %}
+      </tbody></table></div>
+      {% else %}<p>Bu ürün için doğrulanmış araç uyumluluğu henüz girilmemiştir. Uyum bilgisi için bizimle iletişime geçin.</p>{% endif %}
+    </section>
+  </div>
+</section>
+<script>
+const mainImage=document.getElementById('product-main-image');
+if(mainImage){mainImage.addEventListener('click',()=>mainImage.classList.toggle('zoomed'))}
+document.querySelectorAll('.product-thumbnail').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.product-thumbnail').forEach(item=>item.classList.remove('selected'));button.classList.add('selected');mainImage.src=button.dataset.src;mainImage.classList.remove('zoomed')}));
+</script>
+{% endblock %}

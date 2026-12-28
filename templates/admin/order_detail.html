@@ -1,0 +1,77 @@
+{% extends 'admin/base.html' %}
+{% block content %}
+<div class="admin-page-heading"><div><a href="/admin/siparisler">← Siparişlere dön</a><h1>{{order.order_no}}</h1></div><a class="btn outline" href="/admin/siparis/{{order.id}}/yazdir" target="_blank" rel="noopener">Yazdır / PDF</a></div>
+<div class="contact-grid">
+  <section class="panel">
+    <h2>Müşteri</h2>
+    <p>{{order.name}}<br>{{order.customer_email or 'Misafir sipariş'}}<br>{{order.phone}}</p>
+    {% if order.customer_company %}<p>{{order.customer_company}}</p>{% endif %}
+    <p>{{order.city}}<br>{{order.address}}</p>
+    <p><strong>Sipariş tipi:</strong> {{'Bayi' if order.buyer_type=='dealer' else 'Normal müşteri'}}</p>
+    <p><strong>Ödeme yöntemi:</strong> Havale / EFT</p>
+    {% if order.customer_note %}<p><strong>Müşteri notu:</strong><br>{{order.customer_note}}</p>{% endif %}
+    <h2>Sipariş ve ödeme</h2>
+    <p>Tarih: {{order.created_at}}</p>
+    <p>Sipariş durumu: <strong>{{order.status}}</strong></p>
+    <p>Ödeme durumu: <strong>{{payment_status_label(order.payment_status)}}</strong></p>
+    <p>Stok işlem durumu: {{inventory_status_label(order.stock_state)}}</p>
+    <p>Ara toplam: {{'%.2f'|format(order.subtotal or order.total)}} TL</p>
+    <p>İndirim: -{{'%.2f'|format(order.discount_total or 0)}} TL</p>
+    <h2>Ödenecek: {{'%.2f'|format(order.total)}} TL</h2>
+  </section>
+  <section class="panel">
+    <h2>Havale / EFT bilgileri</h2>
+    <p>{{settings.bank_name or 'Banka bilgisi girilmemiş'}}</p>
+    <p><strong>{{settings.iban or 'IBAN girilmemiş'}}</strong></p>
+    <p>{{settings.account_name or ''}}</p>
+    {% if settings.transfer_note %}<p>{{settings.transfer_note}}</p>{% endif %}
+  </section>
+  <section class="panel">
+    <h2>Durum işlemi</h2>
+    <form class="form" method="post" action="/admin/siparis/{{order.id}}/durum">
+      <select name="status">
+        {% for status in statuses %}
+        <option value="{{status}}" {% if order.status==status %}selected{% endif %}>{{status}}</option>
+        {% endfor %}
+      </select>
+      <label><input type="checkbox" name="admin_cancel_confirm"> Ödemesi onaylanmış/hazırlanan/kargolanan sipariş iptalini yönetici olarak onaylıyorum</label>
+      <textarea name="note" placeholder="Durum notu / ileri aşamadaki iptal gerekçesi"></textarea>
+      <button class="btn primary">Durumu güncelle</button>
+    </form>
+  </section>
+</div>
+<section class="panel" style="margin-top:20px">
+  <h2>Sipariş kalemleri</h2>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Ürün</th><th>Ürün kodu</th><th>Adet</th><th>Normal birim fiyat</th><th>Bayi indirimi</th><th>Ödenen birim fiyat</th><th>Satır toplamı</th></tr></thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td>{{item.name}}</td>
+          <td>{{item.product_code or '-'}}</td>
+          <td>{{item.quantity}}</td>
+          <td>{{'%.2f'|format(item.list_unit_price or item.unit_price)}} TL</td>
+          <td>%{{'%.2f'|format(item.discount_percent or 0)}}</td>
+          <td>{{'%.2f'|format(item.unit_price)}} TL</td>
+          <td>{{'%.2f'|format(item.unit_price*item.quantity)}} TL</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<section class="panel" style="margin-top:20px">
+  <h2>Durum geçmişi</h2>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Tarih</th><th>Önceki durum</th><th>Yeni durum</th><th>Yönetici</th><th>Not</th></tr></thead>
+      <tbody>
+        {% for entry in history %}
+        <tr><td>{{entry.created_at}}</td><td>{{entry.from_status or '—'}}</td><td>{{entry.to_status}}</td><td>{{entry.actor_name or 'Sistem'}}</td><td>{{entry.note or '—'}}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

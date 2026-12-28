@@ -1,0 +1,21 @@
+{% extends 'admin/base.html' %}
+{% block title %}Talep {{repair.ticket_no or repair.id}}{% endblock %}
+{% block content %}
+<div class="admin-page-heading"><div><a href="/admin/talepler">← Taleplere dön</a><p class="admin-eyebrow">TAMİR / SERVİS TALEBİ</p><h1>{{repair.ticket_no or ('#'~repair.id)}}</h1></div><a class="btn primary" href="{{whatsapp_url}}" target="_blank" rel="noopener noreferrer">WhatsApp ile ulaş</a></div>
+<section class="admin-chart-grid repair-detail-grid">
+  <article class="admin-panel"><h2>Müşteri ve araç bilgileri</h2><dl class="admin-details">
+    <dt>Müşteri</dt><dd>{{repair.name}}</dd><dt>Telefon</dt><dd>{{repair.phone}}</dd>
+    <dt>Araç</dt><dd>{{repair.brand}} {{repair.model}} {{repair.model_year}}</dd>
+    <dt>Talep türü</dt><dd>{{repair.repair_type}}</dd><dt>İletişim tercihi</dt><dd>{{repair.preference}}</dd>
+    <dt>Talep tarihi</dt><dd>{{repair.created_at}}</dd><dt>Açıklama</dt><dd class="repair-issue">{{repair.issue}}</dd>
+  </dl>{% if repair.photo %}<h3>Müşteri fotoğrafı</h3><a href="{{url_for('uploaded_file',filename=repair.photo)}}" target="_blank" rel="noopener"><img class="repair-photo" src="{{url_for('uploaded_file',filename=repair.photo)}}" alt="Tamir talebi fotoğrafı"></a>{% endif %}</article>
+  <article class="admin-panel"><h2>Durumu güncelle</h2><form method="post" action="/admin/talep/{{repair.id}}/durum" class="admin-form-stack">
+    <label>Yeni durum<select name="status" required>{% for item in statuses %}<option value="{{item}}" {% if repair.status==item %}selected{% endif %}>{{item}}</option>{% endfor %}</select></label>
+    <label>Admin notu<textarea name="note" rows="4" maxlength="2000" placeholder="İşlem notu veya müşteriye iletilecek bilgi"></textarea></label>
+    <button class="btn primary">Durumu kaydet</button>
+  </form>
+  <h2 class="repair-history-heading">İşlem geçmişi</h2><ol class="repair-history">{% for item in history %}<li><strong>{{item.to_status}}</strong><small>{{item.created_at}} · {{item.actor_name or 'Müşteri / sistem'}}</small>{% if item.note %}<p>{{item.note}}</p>{% endif %}</li>{% else %}<li>Geçmiş kaydı bulunmuyor.</li>{% endfor %}</ol>
+  {% if repair.admin_notes %}<h2>Admin notları</h2><p class="repair-issue">{{repair.admin_notes}}</p>{% endif %}
+  </article>
+</section>
+{% endblock %}

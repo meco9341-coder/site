@@ -1,0 +1,10 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.local_server.json
+local_server.log
+database.sqlite3*
+static/uploads/*
+!static/uploads/.gitkeep

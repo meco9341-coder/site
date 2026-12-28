@@ -1,0 +1,85 @@
+{% extends 'admin/base.html' %}
+{% block title %}Genel Bakış{% endblock %}
+{% block content %}
+<div class="admin-page-heading">
+  <div><p class="admin-eyebrow">BATMAN FAR STOP DÜNYASI</p><h1>Genel Bakış</h1><p>İşletmenizin güncel satış, sipariş ve operasyon özeti.</p></div>
+  <span class="admin-today">{{now_label}}</span>
+</div>
+
+<section class="admin-metric-grid" aria-label="İşletme istatistikleri">
+  <a class="admin-metric-card metric-sales" href="/admin/siparisler"><span>Toplam satış</span><strong>{{'%.2f'|format(data.sales_total)}} TL</strong><small>İptal siparişler hariç</small></a>
+  <a class="admin-metric-card" href="/admin/siparisler"><span>Bugünkü satış</span><strong>{{'%.2f'|format(data.sales_today)}} TL</strong><small>Bugün</small></a>
+  <a class="admin-metric-card" href="/admin/siparisler"><span>Bu ayki satış</span><strong>{{'%.2f'|format(data.sales_month)}} TL</strong><small>İçinde bulunulan ay</small></a>
+  <a class="admin-metric-card" href="/admin/siparisler"><span>Toplam sipariş</span><strong>{{data.orders}}</strong><small>Tüm siparişler</small></a>
+  <a class="admin-metric-card metric-alert" href="/admin/siparisler?status=Ödeme%20Bekleniyor"><span>Bekleyen sipariş</span><strong>{{data.pending}}</strong><small>Ödeme bekliyor / kontrol ediliyor</small></a>
+  <a class="admin-metric-card" href="/admin/siparisler?status=Hazırlanıyor"><span>Hazırlanan</span><strong>{{data.preparing}}</strong><small>Sipariş durumu</small></a>
+  <a class="admin-metric-card" href="/admin/siparisler?status=Tamamlandı"><span>Tamamlanan</span><strong>{{data.completed}}</strong><small>Sipariş durumu</small></a>
+  <a class="admin-metric-card" href="/admin/siparisler?status=İptal%20Edildi"><span>İptal edilen</span><strong>{{data.cancelled}}</strong><small>Sipariş durumu</small></a>
+  <a class="admin-metric-card" href="/admin/urunler"><span>Aktif ürün</span><strong>{{data.products}}</strong><small>Katalogda satışa açık</small></a>
+  <a class="admin-metric-card metric-alert" href="/admin/urunler?stock=low"><span>Kritik stok</span><strong>{{data.lowstock}}</strong><small>Minimum stok seviyesinde</small></a>
+  <a class="admin-metric-card metric-alert" href="/admin/urunler?stock=out"><span>Stokta olmayan</span><strong>{{data.outofstock}}</strong><small>Aktif ürünler</small></a>
+  <a class="admin-metric-card" href="/admin/musteriler"><span>Aktif müşteriler</span><strong>{{data.customers}}</strong><small>Kayıtlı hesaplar</small></a>
+  <a class="admin-metric-card metric-alert" href="/admin/bayiler?status=pending"><span>Bayi başvuruları</span><strong>{{data.applications}}</strong><small>Onay bekliyor</small></a>
+  <a class="admin-metric-card metric-alert" href="/admin/talepler"><span>Bekleyen tamir talepleri</span><strong>{{data.repairs}}</strong><small>İşlem tamamlanmamış</small></a>
+</section>
+
+<section class="admin-quick-actions" aria-label="Hızlı işlemler">
+  <a href="/admin/urun/yeni">＋ Yeni ürün ekle</a>
+  <a href="/admin/siparisler">▤ Siparişleri görüntüle</a>
+  <a href="/admin/stok-hareketleri">▥ Stok yönetimi</a>
+  <a href="/admin/bayiler?status=pending">♙ Bayi başvuruları</a>
+  <a href="/admin/talepler">⚙ Tamir talepleri</a>
+</section>
+
+<section class="admin-section">
+  <div class="admin-section-heading"><div><p class="admin-eyebrow">SATIŞ ANALİZİ</p><h2>Satış grafikleri</h2></div></div>
+  <div class="admin-chart-grid">
+    {% for period,title in [('daily','Günlük satış'),('weekly','Haftalık satış'),('monthly','Aylık satış')] %}
+    <article class="admin-panel admin-chart-panel">
+      <h3>{{title}}</h3>
+      <div class="admin-chart-bars {% if period=='daily' %}hourly-bars{% endif %}">
+        {% for point in series[period] %}
+        <div class="admin-chart-column" title="{{point.label}} · {{'%.2f'|format(point.value)}} TL">
+          <span class="admin-chart-tooltip">{{'%.2f'|format(point.value)}}</span>
+          <div class="admin-chart-bar" style="height:{{(point.value / (maxima[period] or 1) * 100)|round(1)}}%"></div>
+          <small>{{point.label}}</small>
+        </div>
+        {% endfor %}
+      </div>
+      {% if maxima[period]==0 %}<p class="admin-empty-note">Bu dönemde satış kaydı yok.</p>{% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="admin-chart-grid admin-section">
+  <article class="admin-panel">
+    <div class="admin-section-heading"><div><p class="admin-eyebrow">SİPARİŞ DURUMLARI</p><h2>Durum dağılımı</h2></div></div>
+    <div class="admin-status-list">
+      {% for status,count in status_counts.items() %}
+      <div><span>{{status}}</span><strong>{{count}}</strong></div>
+      {% else %}<p class="admin-empty-note">Henüz sipariş yok.</p>{% endfor %}
+    </div>
+  </article>
+  <article class="admin-panel">
+    <div class="admin-section-heading"><div><p class="admin-eyebrow">SATIŞ PERFORMANSI</p><h2>En çok satılan ürünler</h2></div></div>
+    <div class="admin-ranking-list">{% for item in top_products %}<div><span>{{item.name}}</span><strong>{{item.quantity}} adet</strong></div>{% else %}<p class="admin-empty-note">Henüz satış kaydı yok.</p>{% endfor %}</div>
+  </article>
+  <article class="admin-panel">
+    <div class="admin-section-heading"><div><p class="admin-eyebrow">KATEGORİ PERFORMANSI</p><h2>En çok sipariş verilen</h2></div></div>
+    <div class="admin-ranking-list">{% for item in top_categories %}<div><span>{{item.name}}</span><strong>{{item.quantity}} adet</strong></div>{% else %}<p class="admin-empty-note">Henüz kategori satışı yok.</p>{% endfor %}</div>
+  </article>
+</section>
+
+<section class="admin-section admin-panel">
+  <div class="admin-section-heading"><div><p class="admin-eyebrow">SON İŞLEMLER</p><h2>Son siparişler</h2></div><a href="/admin/siparisler">Tüm siparişler →</a></div>
+  <div class="admin-table-wrap">
+    <table class="admin-table">
+      <thead><tr><th>Sipariş</th><th>Müşteri</th><th>Tarih</th><th>Ürün adedi</th><th>Ödeme</th><th>Durum</th><th>Tutar</th><th></th></tr></thead>
+      <tbody>{% for order in recent_orders %}
+        <tr><td><strong>{{order.order_no}}</strong></td><td>{{order.name or 'Misafir'}}<small>{{order.phone or ''}}</small></td><td>{{order.created_at}}</td><td>{{order.item_count}}</td><td>{{payment_status_label(order.payment_status)}}</td><td>{{order.status}}</td><td>{{'%.2f'|format(order.total or 0)}} TL</td><td><a href="/admin/siparis/{{order.id}}">Detay</a></td></tr>
+      {% else %}<tr><td colspan="8" class="admin-empty-note">Henüz sipariş bulunmuyor.</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

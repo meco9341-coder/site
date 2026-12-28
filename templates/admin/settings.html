@@ -1,0 +1,44 @@
+{% extends 'admin/base.html' %}
+{% block title %}Site Yönetimi{% endblock %}
+{% block content %}
+<div class="admin-page-heading"><div><p class="admin-eyebrow">MARKA VE İŞLETME AYARLARI</p><h1>Site Yönetimi</h1><p>Değişiklikler güvenli biçimde kaydedilir ve işlem kayıtlarına eklenir.</p></div></div>
+<form class="settings-form" method="post" enctype="multipart/form-data">
+  <section class="admin-panel"><h2>İşletme ve iletişim</h2><div class="settings-grid">
+    <label>İşletme adı<input name="business_name" maxlength="120" value="{{s.business_name or ''}}"></label>
+    <label>E-posta<input type="email" name="email" maxlength="254" value="{{s.email or ''}}"></label>
+    <label>Telefon 1<input name="phone1" maxlength="40" value="{{s.phone1 or ''}}"></label>
+    <label>Telefon 2<input name="phone2" maxlength="40" value="{{s.phone2 or ''}}"></label>
+    <label>WhatsApp numarası<input name="whatsapp" inputmode="numeric" maxlength="20" value="{{s.whatsapp or ''}}"><small>Ülke kodu ile, yalnızca rakam.</small></label>
+    <label>Çalışma saatleri<input name="hours" maxlength="300" value="{{s.hours or ''}}"></label>
+    <label class="settings-wide">Adres<textarea name="address" rows="3" maxlength="1000">{{s.address or ''}}</textarea></label>
+    <label class="settings-wide">Harita bağlantısı<input type="url" name="map_url" value="{{s.map_url or ''}}" placeholder="https://..."></label>
+  </div></section>
+  <section class="admin-panel"><h2>Sosyal medya</h2><div class="settings-grid">
+    {% for label,key in [('Instagram','instagram'),('Facebook','facebook'),('TikTok','tiktok'),('YouTube','youtube')] %}<label>{{label}} URL<input type="url" name="{{key}}" value="{{s[key] or ''}}" placeholder="https://..."></label>{% endfor %}
+  </div></section>
+  <section class="admin-panel"><h2>Ana sayfa banner ve kategori vitrini</h2><div class="settings-grid">
+    <label class="settings-wide">Banner başlığı<input name="banner_title" maxlength="300" value="{{s.banner_title or ''}}"><small>İki satır için metin içinde | kullanabilirsiniz.</small></label>
+    <label class="settings-wide">Banner açıklaması<textarea name="banner_description" rows="3" maxlength="1500">{{s.banner_description or ''}}</textarea></label>
+    <label>Buton yazısı<input name="banner_button_text" maxlength="80" value="{{s.banner_button_text or ''}}"></label>
+    <label>Buton bağlantısı<input name="banner_button_url" maxlength="500" value="{{s.banner_button_url or '/urunler'}}"><small>/urunler gibi dahili veya HTTPS bağlantısı.</small></label>
+    <label class="settings-wide">Öne çıkan kategori adları<input name="featured_categories" maxlength="500" value="{{s.featured_categories or ''}}"><small>Virgülle ayırın. Boşsa ilk kategoriler gösterilir.</small></label>
+    <label>Kampanya başlığı<input name="campaign_title" maxlength="160" value="{{s.campaign_title or ''}}"></label>
+    <label>Kampanya açıklaması<input name="campaign_description" maxlength="1000" value="{{s.campaign_description or ''}}"></label>
+    <label>Logo yükle<input type="file" name="logo_upload" accept="image/png,image/jpeg,image/webp">{% if s.logo %}<img class="settings-image-preview" src="{{url_for('uploaded_file',filename=s.logo)}}" alt="Mevcut logo">{% endif %}</label>
+    <label>Banner görseli yükle<input type="file" name="banner_upload" accept="image/png,image/jpeg,image/webp">{% if s.banner_image %}<img class="settings-image-preview" src="{{url_for('uploaded_file',filename=s.banner_image)}}" alt="Mevcut banner">{% endif %}</label>
+  </div></section>
+  <section class="admin-panel"><h2>Havale / EFT</h2><div class="settings-grid">
+    <label>Banka adı<input name="bank_name" maxlength="120" value="{{s.bank_name or ''}}"></label>
+    <label>Hesap sahibi<input name="account_name" maxlength="160" value="{{s.account_name or ''}}"></label>
+    <label>IBAN<input name="iban" maxlength="64" value="{{s.iban or ''}}"></label>
+    <label class="settings-wide">Havale açıklaması<textarea name="transfer_note" rows="2" maxlength="1000">{{s.transfer_note or ''}}</textarea></label>
+  </div></section>
+  <section class="admin-panel"><h2>Bilgilendirme metinleri</h2><div class="settings-grid">
+    <label>Kargo açıklaması<textarea name="shipping_text" rows="4" maxlength="2000">{{s.shipping_text or ''}}</textarea></label>
+    <label>Garanti ve iade<textarea name="warranty_text" rows="4" maxlength="5000">{{s.warranty_text or ''}}</textarea></label>
+    <label>Gizlilik politikası<textarea name="privacy_text" rows="5" maxlength="10000">{{s.privacy_text or ''}}</textarea></label>
+    <label>Mesafeli satış ve kullanım koşulları<textarea name="terms_text" rows="5" maxlength="10000">{{s.terms_text or ''}}</textarea></label>
+  </div></section>
+  <button class="btn primary settings-save">Tüm ayarları kaydet</button>
+</form>
+{% endblock %}

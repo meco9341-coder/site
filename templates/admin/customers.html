@@ -1,0 +1,16 @@
+{% extends 'admin/base.html' %}
+{% block title %}Müşteriler{% endblock %}
+{% block content %}
+<div class="admin-page-heading"><div><p class="admin-eyebrow">MÜŞTERİ İLİŞKİLERİ</p><h1>Müşteriler</h1><p>Hesaplar ve gerçek sipariş geçmişinden hesaplanan toplamlar.</p></div></div>
+<form class="admin-filter-form" method="get">
+  <input type="search" name="q" value="{{search}}" placeholder="İsim, telefon, e-posta veya firma">
+  <select name="type"><option value="">Müşteri ve bayi</option><option value="customer" {% if customer_type=='customer' %}selected{% endif %}>Normal müşteri</option><option value="dealer" {% if customer_type=='dealer' %}selected{% endif %}>Bayi</option></select>
+  <button class="btn primary">Ara</button><a class="btn ghost" href="/admin/musteriler">Temizle</a>
+</form>
+<div class="admin-panel admin-table-wrap"><table class="admin-table">
+  <thead><tr><th>Müşteri</th><th>Telefon</th><th>Firma / vergi</th><th>Kayıt tarihi</th><th>Sipariş</th><th>Toplam alışveriş</th><th>Hesap</th><th></th></tr></thead>
+  <tbody>{% for c in customers %}
+  <tr><td><strong>{{c.name}}</strong><small>{{c.email}} · {{'Bayi' if c.role=='dealer' else 'Müşteri'}}</small></td><td>{{c.phone or '—'}}</td><td>{{c.company or '—'}}<small>{{c.tax_number or ''}}</small></td><td>{{c.created_at or 'Tarih kaydı yok'}}</td><td>{{c.order_count}}</td><td>{{'%.2f'|format(c.purchase_total)}} TL</td><td>{{'Aktif' if c.active else 'Pasif'}}</td><td class="admin-action-cell"><a href="/admin/musteri/{{c.id}}">Detay</a><form method="post" action="/admin/musteri/{{c.id}}/aktiflik"><button class="btn ghost">{{'Pasifleştir' if c.active else 'Aktifleştir'}}</button></form></td></tr>
+  {% else %}<tr><td colspan="8" class="admin-empty-note">Kayıtlı müşteri bulunamadı.</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endblock %}

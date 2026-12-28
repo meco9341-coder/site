@@ -1,0 +1,35 @@
+{% extends 'admin/base.html' %}
+{% block title %}Personel ve Roller{% endblock %}
+{% block content %}
+<div class="admin-page-heading"><div><p class="admin-eyebrow">ERİŞİM VE HESAP GÜVENLİĞİ</p><h1>Personel ve Roller</h1><p>Yetkiler sunucu tarafında denetlenir. Süper Admin hesabı bu ekrandan değiştirilemez.</p></div></div>
+<section class="admin-chart-grid staff-grid">
+  <article class="admin-panel"><h2>Personel hesabı oluştur</h2><form method="post" action="/admin/staff/create" class="admin-form-stack">
+    <label>Ad soyad<input name="name" maxlength="120" required></label>
+    <label>E-posta<input type="email" name="email" maxlength="254" required></label>
+    <label>İlk parola<input type="password" name="password" minlength="12" autocomplete="new-password" required><small>En az 12 karakter.</small></label>
+    <label>Rol<select name="admin_role" required>{% for role in roles %}<option value="{{role.role_key}}">{{role.role_name}}</option>{% endfor %}</select></label>
+    <button class="btn primary">Personel oluştur</button>
+  </form></article>
+  <article class="admin-panel"><h2>Yeni rol oluştur</h2><form method="post" action="/admin/roles/create" class="admin-form-stack">
+    <label>Rol adı<input name="role_name" maxlength="80" required></label>
+    <label>Rol anahtarı<input name="role_key" pattern="[A-Za-z0-9_-]+" maxlength="40" required></label>
+    <fieldset class="permission-list"><legend>Yetkiler</legend>{% for permission in permissions %}<label><input type="checkbox" name="permissions" value="{{permission}}"> {{permission}}</label>{% endfor %}</fieldset>
+    <button class="btn primary">Rol oluştur</button>
+  </form></article>
+</section>
+<section class="admin-section"><div class="admin-section-heading"><h2>Personel hesapları</h2></div><div class="admin-panel admin-table-wrap"><table class="admin-table">
+  <thead><tr><th>Hesap</th><th>Rol</th><th>Durum</th><th>İşlem</th></tr></thead><tbody>
+  {% for item in staff %}<tr><td><strong>{{item.name}}</strong><small>{{item.email}} · {{item.created_at or ''}}</small></td><td>{{item.role_name or item.admin_role or 'Rol atanmamış'}}</td><td>{{'Aktif' if item.active else 'Pasif'}}</td><td>{% if item.admin_role!='super_admin' %}
+    <div class="admin-action-cell"><form method="post" action="/admin/staff/{{item.id}}/rol" class="inline-admin-form"><select name="admin_role" aria-label="Personel rolü">{% for role in roles %}<option value="{{role.role_key}}" {% if item.admin_role==role.role_key %}selected{% endif %}>{{role.role_name}}</option>{% endfor %}</select><button>Rol ata</button></form>
+    <form method="post" action="/admin/staff/{{item.id}}/aktiflik"><button class="btn ghost">{{'Pasifleştir' if item.active else 'Aktifleştir'}}</button></form>
+    <form method="post" action="/admin/staff/{{item.id}}/sifre" class="inline-admin-form"><input type="password" name="password" minlength="12" placeholder="Yeni parola" required><button>Parolayı değiştir</button></form></div>
+  {% else %}Korunan süper admin{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div></section>
+<section class="admin-section"><div class="admin-section-heading"><h2>Rol yetkileri</h2></div><div class="admin-chart-grid role-grid">
+  {% for role in roles %}<article class="admin-panel"><h3>{{role.role_name}}</h3><form method="post" action="/admin/roles/{{role.role_key}}" class="admin-form-stack">
+    <label>Rol adı<input name="role_name" value="{{role.role_name}}" maxlength="80" required></label>
+    <fieldset class="permission-list"><legend>Yetkiler</legend>{% for permission in permissions %}<label><input type="checkbox" name="permissions" value="{{permission}}" {% if permission in role_permissions[role.role_key] %}checked{% endif %}> {{permission}}</label>{% endfor %}</fieldset>
+    <button class="btn ghost" {% if role.role_key=='super_admin' %}disabled{% endif %}>Yetkileri kaydet</button>
+  </form></article>{% endfor %}
+</div></section>
+{% endblock %}

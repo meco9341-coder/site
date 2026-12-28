@@ -1,0 +1,30 @@
+<article class="product-card">
+  <a class="product-image" href="/urun/{{p.id}}">
+    {% if p.image %}<img src="/static/uploads/{{p.image}}" alt="{{p.name}}" loading="lazy">{% else %}<div class="image-placeholder">AYDINLATMA ÜRÜNÜ</div>{% endif %}
+    <span class="stock {% if p.stock<=0 %}out{% elif p.stock<=p.min_stock %}low{% endif %}">{{stock_status(p)}}</span>
+    {% if p.is_new %}<span class="product-badge new-badge">YENİ</span>{% endif %}
+    {% if p.is_featured %}<span class="product-badge featured-badge">ÖNE ÇIKAN</span>{% endif %}
+  </a>
+  <div class="product-body">
+    <small>{{p.category or 'Otomotiv Aydınlatma'}}</small>
+    <h3><a href="/urun/{{p.id}}">{{p.name}}</a></h3>
+    <p class="code">SKU: {{p.code or p.stock_code or '-'}}</p>
+    <div class="product-bottom">
+      <div class="product-price">
+        {% if p.price and p.price>0 %}
+          {% if user and user.role=='dealer' and user.dealer_status=='approved' %}
+          <del>{{'%.2f'|format(p.price)}} TL</del>
+          <strong>{{'%.2f'|format(effective_price(p,user))}} TL</strong>
+          <small class="dealer-price-note">Bayi fiyatı · %{{'%.2f'|format(dealer_discount_percent(user,p))}} indirim</small>
+          {% else %}<strong>{{'%.2f'|format(p.price)}} TL</strong>{% endif %}
+        {% else %}<strong>Fiyat için bilgi alın</strong>{% endif %}
+      </div>
+      <div class="product-actions">
+        <a class="btn outline product-detail-button" href="/urun/{{p.id}}">Detay</a>
+        {% if p.stock>0 and p.active %}
+        <form method="post" action="/cart/add/{{p.id}}"><button class="btn primary">Sepete ekle</button></form>
+        {% else %}<button class="btn ghost" disabled>Stokta yok</button>{% endif %}
+      </div>
+    </div>
+  </div>
+</article>

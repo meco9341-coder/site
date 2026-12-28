@@ -1,0 +1,24 @@
+{% extends 'admin/base.html' %}
+{% block title %}Sipariş Yönetimi{% endblock %}
+{% block content %}
+<div class="admin-page-heading"><div><p class="admin-eyebrow">SATIŞ VE ÖDEME</p><h1>Sipariş Yönetimi</h1><p>{{filtered_count}} sipariş listeleniyor · {{total_count}} toplam kayıt</p></div></div>
+<div class="admin-status-tabs"><a href="/admin/siparisler">Tümü {{total_count}}</a>{% for status in statuses %}<a href="/admin/siparisler?status={{status|urlencode}}">{{status}} <b>{{counts[status]}}</b></a>{% endfor %}</div>
+<form class="admin-filter-form" method="get">
+  <input type="search" name="q" value="{{search}}" placeholder="Sipariş no, müşteri veya telefon">
+  <select name="status"><option value="">Tüm sipariş durumları</option>{% for status in statuses %}<option value="{{status}}" {% if selected_status==status %}selected{% endif %}>{{status}}</option>{% endfor %}</select>
+  <select name="payment_status"><option value="">Tüm ödeme durumları</option>{% for key,label in payment_statuses.items() %}<option value="{{key}}" {% if payment_status==key %}selected{% endif %}>{{label}}</option>{% endfor %}</select>
+  <select name="buyer_type"><option value="">Müşteri ve bayi</option><option value="customer" {% if buyer_type=='customer' %}selected{% endif %}>Normal müşteri</option><option value="dealer" {% if buyer_type=='dealer' %}selected{% endif %}>Bayi</option></select>
+  <label>Başlangıç<input type="date" name="date_from" value="{{date_from}}"></label>
+  <label>Bitiş<input type="date" name="date_to" value="{{date_to}}"></label>
+  <button class="btn primary">Filtrele</button><a class="btn ghost" href="/admin/siparisler">Temizle</a>
+</form>
+<div class="admin-panel admin-table-wrap">
+  <table class="admin-table">
+    <thead><tr><th>Sipariş no</th><th>Müşteri / telefon</th><th>Tarih</th><th>Ürün adedi</th><th>Tür</th><th>Ödeme yöntemi</th><th>Ödeme durumu</th><th>Sipariş durumu</th><th>Toplam</th><th></th></tr></thead>
+    <tbody>{% for o in orders %}
+      <tr><td><strong>{{o.order_no}}</strong></td><td>{{o.name or 'Misafir'}}<small>{{o.phone or '—'}}</small></td><td>{{o.created_at}}</td><td>{{o.item_count}}</td><td>{{'Bayi' if o.buyer_type=='dealer' else 'Normal'}}</td><td>Havale / EFT</td><td>{{payment_status_label(o.payment_status)}}</td><td>{{o.status}}</td><td>{{'%.2f'|format(o.total or 0)}} TL</td><td><a href="/admin/siparis/{{o.id}}">Detay</a></td></tr>
+    {% else %}<tr><td colspan="10" class="admin-empty-note">Filtreye uygun sipariş bulunamadı.</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% if pages>1 %}<div class="admin-pagination">{% if page>1 %}<a href="{{url_for('admin_orders',page=page-1,q=search,status=selected_status,payment_status=payment_status,buyer_type=buyer_type,date_from=date_from,date_to=date_to)}}">← Önceki</a>{% endif %}<span>Sayfa {{page}} / {{pages}}</span>{% if page<pages %}<a href="{{url_for('admin_orders',page=page+1,q=search,status=selected_status,payment_status=payment_status,buyer_type=buyer_type,date_from=date_from,date_to=date_to)}}">Sonraki →</a>{% endif %}</div>{% endif %}
+{% endblock %}

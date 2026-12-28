@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% block title %}{{title}} · {{settings.business_name or 'Batman Far Stop Dünyası'}}{% endblock %}
+{% block content %}
+<section class="page"><div class="page-head"><p class="eyebrow">BİLGİLENDİRME</p><h1>{{title}}</h1></div>
+  <article class="panel policy-content">{% if body %}{{body}}{% else %}<p>Bu bilgilendirme metni henüz işletme yönetimi tarafından yayımlanmamıştır.</p>{% endif %}</article>
+</section>
+{% endblock %}

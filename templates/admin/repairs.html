@@ -1,0 +1,19 @@
+{% extends 'admin/base.html' %}
+{% block title %}Tamir Talepleri{% endblock %}
+{% block content %}
+<div class="admin-page-heading"><div><p class="admin-eyebrow">SERVİS VE ONARIM</p><h1>Tamir Talepleri</h1><p>Talepler ve durum geçmişi.</p></div></div>
+<form class="admin-filter-form" method="get">
+  <input type="search" name="q" value="{{search}}" placeholder="Talep no, müşteri, telefon veya araç">
+  <select name="status"><option value="">Tüm durumlar</option>{% for item in statuses %}<option value="{{item}}" {% if status==item %}selected{% endif %}>{{item}}</option>{% endfor %}</select>
+  <button class="btn primary">Filtrele</button><a class="btn ghost" href="/admin/talepler">Temizle</a>
+</form>
+<div class="admin-panel admin-table-wrap"><table class="admin-table">
+  <thead><tr><th>Talep</th><th>Müşteri</th><th>Araç</th><th>Tür</th><th>Tarih</th><th>Durum</th><th></th></tr></thead>
+  <tbody>{% for r in rows %}<tr>
+    <td><a href="/admin/talep/{{r.id}}"><strong>{{r.ticket_no or ('#'~r.id)}}</strong></a></td>
+    <td>{{r.name}}<small>{{r.phone}}</small></td><td>{{r.brand}} {{r.model}} {{r.model_year}}</td>
+    <td>{{r.repair_type}}</td><td>{{r.created_at}}</td><td>{{r.status}}</td>
+    <td><a class="btn ghost" href="/admin/talep/{{r.id}}">İncele</a></td>
+  </tr>{% else %}<tr><td colspan="7" class="admin-empty-note">Eşleşen talep bulunamadı.</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endblock %}

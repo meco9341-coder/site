@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block title %}İletişim · {{settings.business_name or 'Batman Far Stop Dünyası'}}{% endblock %}
+{% block content %}
+<section class="page"><div class="page-head"><p class="eyebrow">İLETİŞİM VE KONUM</p><h1>Bize Ulaşın</h1></div>
+  <div class="contact-grid"><div class="panel"><h2>{{settings.business_name or 'Batman Far Stop Dünyası'}}</h2><p>{{settings.address}}</p>
+    <p><strong>Telefon</strong><br>{{settings.phone1}}<br>{{settings.phone2}}</p><p><strong>E-posta</strong><br>{{settings.email}}</p>
+    <p><strong>Çalışma Saatleri</strong><br>{{settings.hours}}</p>
+    <a class="btn primary" target="_blank" rel="noopener noreferrer" href="https://wa.me/{{settings.whatsapp}}">WhatsApp</a>
+  </div><div class="panel"><h2>Konum</h2>{% if settings.map_url %}<p>İşletme konumunu haritada görüntüleyin.</p><a class="btn outline" target="_blank" rel="noopener noreferrer" href="{{settings.map_url}}">Haritada Aç</a>{% else %}<p>Konum bağlantısı henüz eklenmedi.</p>{% endif %}</div></div>
+</section>
+{% endblock %}

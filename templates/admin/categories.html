@@ -1,0 +1,47 @@
+{% extends 'admin/base.html' %}
+{% block content %}
+<h1>Kategori yönetimi</h1>
+<div class="admin-category-layout">
+  <section class="panel">
+    <h2>Kategori ekle</h2>
+    <form class="form" method="post">
+      <input type="hidden" name="action" value="add">
+      <label>Kategori adı<input name="name" required maxlength="120"></label>
+      <label>Sıralama değeri<input name="sort_order" type="number" value="0"></label>
+      <button class="btn primary">Kategori ekle</button>
+    </form>
+    <form method="post" class="standard-category-form">
+      <input type="hidden" name="action" value="add_standard">
+      <p>Bu işlem yalnızca eksik standart kategorileri ekler; var olan kategorileri silmez veya yeniden adlandırmaz.</p>
+      <button class="btn outline">Eksik standart kategorileri ekle</button>
+    </form>
+    <p class="category-hints">{{standard_categories|join(' · ')}}</p>
+  </section>
+  <section class="panel">
+    <h2>Kategori adları</h2>
+    <div class="admin-category-list">
+      {% for category in categories %}
+      <form method="post" class="category-edit-row">
+        <input type="hidden" name="action" value="update">
+        <input type="hidden" name="category_id" value="{{category.id}}">
+        <span>#{{category.id}}</span><input name="name" required value="{{category.name}}">
+        <button class="btn outline">Adı kaydet</button>
+      </form>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+<section class="panel category-order-panel">
+  <h2>Kategori sıralaması</h2>
+  <form method="post" class="form">
+    <input type="hidden" name="action" value="reorder">
+    {% for category in categories %}
+    <div class="category-order-row">
+      <input type="hidden" name="category_id" value="{{category.id}}">
+      <span>{{category.name}}</span><input type="number" name="sort_order" value="{{category.sort_order}}">
+    </div>
+    {% endfor %}
+    <button class="btn primary">Sıralamayı kaydet</button>
+  </form>
+</section>
+{% endblock %}
