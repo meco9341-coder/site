@@ -1338,11 +1338,15 @@ def inject_context():
     else: count=db.execute('SELECT COALESCE(SUM(quantity),0) FROM cart_items WHERE session_id=?',(session['cart_session'],)).fetchone()[0]
     admin_permissions=admin_permissions_for(u) if request.path.startswith('/admin') else set()
     unread_notification_count=0
+    latest_unread_notification_id=0
     if u:
-        unread_notification_count=db.execute(
-            'SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL',
+        unread_summary=db.execute(
+            'SELECT COUNT(*) unread_count,COALESCE(MAX(id),0) latest_id '
+            'FROM notifications WHERE user_id=? AND read_at IS NULL',
             (u['id'],),
-        ).fetchone()[0]
+        ).fetchone()
+        unread_notification_count=unread_summary['unread_count']
+        latest_unread_notification_id=unread_summary['latest_id']
     admin_role_label=''
     if u and u['role'] in {'admin','staff'}:
         if u['role']=='admin' and u['admin_role']=='super_admin':
@@ -1370,6 +1374,7 @@ def inject_context():
         'admin_role_label':admin_role_label,
         'admin_notifications':notifications,
         'unread_notification_count':unread_notification_count,
+        'latest_unread_notification_id':latest_unread_notification_id,
     }
 
 @app.route('/')
@@ -1663,6 +1668,24 @@ def notification_list():
         (u['id'],),
     ).fetchall()
     return render_template('notifications.html',notifications=rows)
+
+@app.route('/api/bildirimler/ozet')
+@login_required
+def notification_summary():
+    u=current_user()
+    latest=get_db().execute(
+        'SELECT id,title,message,created_at FROM notifications '
+        'WHERE user_id=? AND read_at IS NULL ORDER BY id DESC LIMIT 1',
+        (u['id'],),
+    ).fetchone()
+    count=get_db().execute(
+        'SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL',
+        (u['id'],),
+    ).fetchone()[0]
+    return jsonify(
+        unread_count=count,
+        latest_notification=dict(latest) if latest else None,
+    )
 
 @app.route('/bildirimler/tumunu-oku',methods=['POST'])
 @login_required

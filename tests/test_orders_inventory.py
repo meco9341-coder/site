@@ -411,6 +411,9 @@ class OrderInventoryTests(unittest.TestCase):
 
         listing=customer.get('/bildirimler')
         self.assertEqual(listing.status_code,200)
+        summary=customer.get('/api/bildirimler/ozet').get_json()
+        self.assertEqual(summary['unread_count'],2)
+        self.assertIn(order_no,summary['latest_notification']['title'])
         notification_id=self.database_rows(
             "SELECT id FROM notifications WHERE user_id=? AND event_type='order_created' ORDER BY id DESC",
             (customer_id,),

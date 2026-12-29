@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="{{url_for('static',filename='style.css')}}">
   <link rel="stylesheet" href="{{url_for('static',filename='catalog.css')}}">
   <link rel="stylesheet" href="{{url_for('static',filename='admin.css')}}">
+  <script src="{{url_for('static',filename='notifications.js')}}" defer></script>
 </head>
 <body class="admin-body">
 <div class="admin-shell" id="admin-shell">
@@ -45,7 +46,7 @@
         <button type="submit" aria-label="Ara">⌕</button>
       </form>
       <div class="admin-top-actions">
-        <a class="admin-notification" href="/bildirimler" aria-label="Bildirimler">♢{% if unread_notification_count %}<b>{{unread_notification_count}}</b>{% endif %}</a>
+        <a class="admin-notification" href="/bildirimler" aria-label="Bildirimler">♢<b data-notification-count data-count="{{unread_notification_count}}" data-latest-id="{{latest_unread_notification_id}}" {% if not unread_notification_count %}hidden{% endif %}>{{unread_notification_count}}</b></a>
         <div class="admin-profile">
           <span class="admin-avatar">{{user.name[:1]|upper}}</span>
           <span><strong>{{user.name}}</strong><small>{{admin_role_label}}</small></span>
