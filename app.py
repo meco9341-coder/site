@@ -28,6 +28,12 @@ STANDARD_CATEGORIES = [
     'Xenon Balastlar','Far Beyinleri','Angel Eyes','DRL Gündüz Farları',
     'Orijinal Yedek Parçalar','Otomotiv Aydınlatma Aksesuarları',
 ]
+INITIAL_CATEGORIES = [
+    'Farlar','Stop Lambaları','Far İç Parçaları','LED Ampuller',
+    'LED Projektör Ampuller','LED Projektör Mercekler','Bi-LED Mercekler',
+    'Xenon Ampuller','Balast ve Beyinler','Far Camları','Far Tamir Parçaları',
+    'Orijinal Yedek Parçalar','Otomotiv Aydınlatma Aksesuarları',
+]
 PRODUCT_IMPORT_FIELDS = [
     'name','sku','stock_code','barcode','category','brand','description','specs','price',
     'dealer_discount','stock','min_stock','active','featured','is_new','warranty',
@@ -187,8 +193,10 @@ def init_db():
     );
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
     ''')
-    categories = ['Farlar','Stop Lambaları','Far İç Parçaları','LED Ampuller','LED Projektör Ampuller','LED Projektör Mercekler','Bi-LED Mercekler','Xenon Ampuller','Balast ve Beyinler','Far Camları','Far Tamir Parçaları','Orijinal Yedek Parçalar','Otomotiv Aydınlatma Aksesuarları']
-    db.executemany('INSERT OR IGNORE INTO categories(name) VALUES (?)', [(x,) for x in categories])
+    db.executemany(
+        'INSERT OR IGNORE INTO categories(name) VALUES (?)',
+        [(category,) for category in INITIAL_CATEGORIES],
+    )
     defaults = {
       'whatsapp':'905319943606','instagram':'','address':'Gültepe Mahallesi, Yeni Sanayi Sitesi, E Blok No:128, Batman.',
       'phone1':'0531 994 36 06','phone2':'0551 649 81 10','hours':'Pazartesi - Cumartesi: 08:30 - 18:30','bank_name':'','iban':'','account_name':''

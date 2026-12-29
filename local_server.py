@@ -1,4 +1,5 @@
 import argparse
+import getpass
 import json
 import os
 import secrets
@@ -7,6 +8,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -79,6 +81,118 @@ def verify_database(path=DB_PATH):
         return version, counts
     finally:
         connection.close()
+
+
+def prompt_admin_password():
+    password = getpass.getpass('Create the initial admin password (at least 14 characters): ')
+    confirmation = getpass.getpass('Confirm the initial admin password: ')
+    if len(password) < 14:
+        raise RuntimeError('The admin password must be at least 14 characters.')
+    if password == 'Admin123!':
+        raise RuntimeError('Choose a non-default admin password.')
+    if password != confirmation:
+        raise RuntimeError('The admin passwords do not match.')
+    return password
+
+
+def verify_new_database(path, expected_categories):
+    connection = sqlite3.connect(path)
+    try:
+        integrity = connection.execute('PRAGMA integrity_check').fetchone()[0]
+        if integrity != 'ok':
+            raise RuntimeError('New database integrity check failed: {}'.format(integrity))
+        connection.execute('PRAGMA foreign_keys = ON')
+        foreign_key_errors = connection.execute('PRAGMA foreign_key_check').fetchall()
+        if foreign_key_errors:
+            raise RuntimeError('New database foreign-key check found violations.')
+        version = connection.execute('PRAGMA user_version').fetchone()[0]
+        if version != 5:
+            raise RuntimeError('New database migrations stopped at schema version {} instead of 5.'.format(version))
+
+        tables = {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        required_tables = set(CORE_TABLES) | {
+            'cart_items', 'settings', 'stock_movements', 'order_status_history',
+            'product_images', 'product_compatibility', 'product_import_batches',
+            'admin_roles', 'admin_audit_logs', 'repair_status_history',
+        }
+        missing = sorted(required_tables - tables)
+        if missing:
+            raise RuntimeError('New database is missing required tables: {}.'.format(', '.join(missing)))
+
+        categories = {
+            row[0] for row in connection.execute('SELECT name FROM categories')
+        }
+        if categories != set(expected_categories):
+            raise RuntimeError('New database categories do not match the application defaults.')
+        if connection.execute("SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0] != 1:
+            raise RuntimeError('New database must contain exactly one initial administrator.')
+        for table in ('products', 'orders', 'order_items', 'repairs'):
+            if connection.execute('SELECT COUNT(*) FROM "{}"'.format(table)).fetchone()[0] != 0:
+                raise RuntimeError('New database unexpectedly contains {} data.'.format(table))
+        setting_keys = {
+            row[0] for row in connection.execute('SELECT key FROM settings')
+        }
+        if not {'business_name', 'phone1', 'address', 'banner_title'} <= setting_keys:
+            raise RuntimeError('New database is missing required application settings.')
+        return version
+    finally:
+        connection.close()
+
+
+def initialize_database(path=DB_PATH):
+    path = os.path.abspath(path)
+    if os.path.exists(path):
+        raise RuntimeError(
+            'Database already exists; initialization will not modify or replace it: {}'.format(path)
+        )
+
+    admin_password = prompt_admin_password()
+    prepare_env()
+    directory = os.path.dirname(path)
+    descriptor, temporary_path = tempfile.mkstemp(
+        prefix='.database.sqlite3.init-',
+        suffix='.tmp',
+        dir=directory,
+    )
+    os.close(descriptor)
+    old_admin_password = os.environ.get('ADMIN_PASSWORD')
+    had_admin_password = 'ADMIN_PASSWORD' in os.environ
+    try:
+        os.environ['ADMIN_PASSWORD'] = admin_password
+        import app as application
+
+        original_db_path = application.DB_PATH
+        application.DB_PATH = temporary_path
+        try:
+            with application.app.app_context():
+                application.init_db()
+            version = verify_new_database(temporary_path, application.INITIAL_CATEGORIES)
+        finally:
+            application.DB_PATH = original_db_path
+
+        try:
+            os.link(temporary_path, path)
+        except FileExistsError:
+            raise RuntimeError(
+                'Database appeared during initialization; it was not modified: {}'.format(path)
+            )
+        print('Created an empty development database with schema v{}.'.format(version))
+        print('Initial admin account: admin@batmanfarstop.local')
+        print('Integrity and foreign-key checks passed.')
+        return 0
+    finally:
+        if had_admin_password:
+            os.environ['ADMIN_PASSWORD'] = old_admin_password
+        else:
+            os.environ.pop('ADMIN_PASSWORD', None)
+        try:
+            os.remove(temporary_path)
+        except FileNotFoundError:
+            pass
 
 
 def create_backup(path=DB_PATH):
@@ -279,10 +393,13 @@ def main():
     mode.add_argument('--serve', action='store_true', help=argparse.SUPPRESS)
     mode.add_argument('--stop', action='store_true')
     mode.add_argument('--status', action='store_true')
+    mode.add_argument('--initialize', action='store_true', help='Create a new empty local database.')
     args = parser.parse_args()
     if args.serve:
         serve()
         return 0
+    if args.initialize:
+        return initialize_database()
     if args.stop:
         return stop_server()
     if args.status:

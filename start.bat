@@ -35,7 +35,16 @@ goto venv_ready
 :venv_ready
 "%PYTHON_EXE%" -m pip install --disable-pip-version-check -r "%~dp0requirements.txt"
 if errorlevel 1 goto failed
+if /I "%~1"=="--initialize" goto initialize_database
+if not "%~1"=="" (
+    echo Unknown option: %~1
+    exit /b 2
+)
 "%PYTHON_EXE%" "%~dp0local_server.py"
+exit /b %errorlevel%
+
+:initialize_database
+"%PYTHON_EXE%" "%~dp0local_server.py" --initialize
 exit /b %errorlevel%
 
 :failed

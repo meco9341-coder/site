@@ -12,7 +12,7 @@ os.environ['SECRET_KEY'] = 'test-secret-key-with-at-least-32-characters'
 os.environ['ADMIN_PASSWORD'] = 'TestAdminPassword!2026'
 os.environ['APP_ENV'] = 'test'
 
-from werkzeug.security import generate_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 from app import (
     app as flask_app,
     get_db,
@@ -131,6 +131,69 @@ class SecurityTests(unittest.TestCase):
                     init_db()
             after_count = get_db().execute('SELECT COUNT(*) FROM users').fetchone()[0]
             self.assertEqual(after_count, before_count)
+
+    def test_local_database_initialization_uses_application_schema_without_sample_data(self):
+        import sqlite3
+        import local_server
+
+        database_path = os.path.join(self.temp_dir.name, 'new-local.sqlite3')
+        with patch.object(local_server, 'prepare_env'), patch.object(
+            local_server, 'prompt_admin_password', return_value='StrongInitialPassword!2026'
+        ):
+            self.assertEqual(local_server.initialize_database(database_path), 0)
+
+        connection = sqlite3.connect(database_path)
+        try:
+            self.assertEqual(connection.execute('PRAGMA user_version').fetchone()[0], 5)
+            self.assertEqual(connection.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+            self.assertEqual(list(connection.execute('PRAGMA foreign_key_check')), [])
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM categories').fetchone()[0], 13)
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM products').fetchone()[0], 0)
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM orders').fetchone()[0], 0)
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM repairs').fetchone()[0], 0)
+            admin = connection.execute(
+                'SELECT email,password FROM users WHERE role=?', ('admin',)
+            ).fetchone()
+            self.assertEqual(admin[0], 'admin@batmanfarstop.local')
+            self.assertTrue(check_password_hash(admin[1], 'StrongInitialPassword!2026'))
+            self.assertGreater(
+                connection.execute('SELECT COUNT(*) FROM settings').fetchone()[0], 0
+            )
+        finally:
+            connection.close()
+
+    def test_local_database_initialization_refuses_existing_database_unchanged(self):
+        import local_server
+
+        database_path = os.path.join(self.temp_dir.name, 'existing.sqlite3')
+        original_contents = b'existing database must remain untouched'
+        with open(database_path, 'wb') as database_file:
+            database_file.write(original_contents)
+
+        with patch.object(local_server, 'prepare_env') as prepare_env, patch.object(
+            local_server, 'prompt_admin_password'
+        ) as prompt_password:
+            with self.assertRaisesRegex(RuntimeError, 'already exists'):
+                local_server.initialize_database(database_path)
+
+        prepare_env.assert_not_called()
+        prompt_password.assert_not_called()
+        with open(database_path, 'rb') as database_file:
+            self.assertEqual(database_file.read(), original_contents)
+
+    def test_initial_admin_password_prompt_rejects_weak_default_and_mismatch(self):
+        import local_server
+
+        for password_pair in (
+            ('short', 'short'),
+            ('Admin123!', 'Admin123!'),
+            ('StrongInitialPassword!2026', 'DifferentPassword!2026'),
+        ):
+            with self.subTest(password_pair=password_pair), patch(
+                'local_server.getpass.getpass', side_effect=password_pair
+            ):
+                with self.assertRaises(RuntimeError):
+                    local_server.prompt_admin_password()
 
     def test_anonymous_user_cannot_open_admin_page(self):
         response=self.client.get('/admin')
