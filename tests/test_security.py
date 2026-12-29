@@ -144,7 +144,7 @@ class SecurityTests(unittest.TestCase):
 
         connection = sqlite3.connect(database_path)
         try:
-            self.assertEqual(connection.execute('PRAGMA user_version').fetchone()[0], 8)
+            self.assertEqual(connection.execute('PRAGMA user_version').fetchone()[0], 9)
             self.assertEqual(connection.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
             self.assertEqual(list(connection.execute('PRAGMA foreign_key_check')), [])
             self.assertTrue(connection.execute(

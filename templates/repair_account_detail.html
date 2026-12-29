@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block title %}Tamir Talebi {{repair.ticket_no}}{% endblock %}
+{% block content %}
+<section class="page">
+  <div class="page-head"><p class="eyebrow">TAMİR TALEBİ</p><h1>{{repair.ticket_no}}</h1></div>
+  <article class="panel">
+    <p><strong>Durum:</strong> {{repair.status}}</p>
+    <p><strong>Araç:</strong> {{repair.brand}} {{repair.model}} {{repair.model_year}}</p>
+    <p><strong>Talep türü:</strong> {{repair.repair_type}}</p>
+    <p><strong>Açıklama:</strong> {{repair.issue}}</p>
+    {% if repair.status in ['İptal Edildi','İptal'] %}<p><strong>İptal nedeni:</strong> {{repair.cancel_reason or 'Eski kayıtta iptal nedeni bulunmuyor.'}}</p>{% endif %}
+    {% if can_cancel_repair %}
+    <form method="post" action="{{url_for('cancel_account_repair',repair_id=repair.id)}}" class="form">
+      <label>İptal nedeni<textarea name="cancellation_reason" maxlength="1000" required></textarea></label>
+      <button class="btn outline">Talebi iptal et</button>
+    </form>
+    {% endif %}
+  </article>
+  <section class="panel" style="margin-top:18px"><h2>İşlem geçmişi</h2>
+    <ol>{% for item in history %}<li style="margin:14px 0"><strong>{{item.to_status}}</strong> · {{item.created_at}}{% if item.note %}<p>{{item.note}}</p>{% endif %}</li>{% else %}<li>Geçmiş kaydı bulunmuyor.</li>{% endfor %}</ol>
+  </section>
+</section>
+{% endblock %}

@@ -9,11 +9,12 @@
     <dt>Talep türü</dt><dd>{{repair.repair_type}}</dd><dt>İletişim tercihi</dt><dd>{{repair.preference}}</dd>
     <dt>Talep tarihi</dt><dd>{{repair.created_at}}</dd><dt>Açıklama</dt><dd class="repair-issue">{{repair.issue}}</dd>
   </dl>{% if repair.photo %}<h3>Müşteri fotoğrafı</h3><a href="{{url_for('uploaded_file',filename=repair.photo)}}" target="_blank" rel="noopener"><img class="repair-photo" src="{{url_for('uploaded_file',filename=repair.photo)}}" alt="Tamir talebi fotoğrafı"></a>{% endif %}</article>
-  <article class="admin-panel"><h2>Durumu güncelle</h2><form method="post" action="/admin/talep/{{repair.id}}/durum" class="admin-form-stack">
+  <article class="admin-panel"><h2>Durumu güncelle</h2>{% if repair.status not in ['İptal Edildi','İptal'] %}<form method="post" action="/admin/talep/{{repair.id}}/durum" class="admin-form-stack">
     <label>Yeni durum<select name="status" required>{% for item in statuses %}<option value="{{item}}" {% if repair.status==item %}selected{% endif %}>{{item}}</option>{% endfor %}</select></label>
     <label>Admin notu<textarea name="note" rows="4" maxlength="2000" placeholder="İşlem notu veya müşteriye iletilecek bilgi"></textarea></label>
+    <label>İptal nedeni (iptal seçildiğinde zorunlu)<textarea name="cancellation_reason" rows="3" maxlength="1000"></textarea></label>
     <button class="btn primary">Durumu kaydet</button>
-  </form>
+  </form>{% else %}<p>İptal edilmiş talep terminal durumdadır ve değiştirilemez.</p><p><strong>İptal nedeni:</strong> {{repair.cancel_reason or 'Eski kayıtta iptal nedeni bulunmuyor.'}}</p>{% endif %}
   <h2 class="repair-history-heading">İşlem geçmişi</h2><ol class="repair-history">{% for item in history %}<li><strong>{{item.to_status}}</strong><small>{{item.created_at}} · {{item.actor_name or 'Müşteri / sistem'}}</small>{% if item.note %}<p>{{item.note}}</p>{% endif %}</li>{% else %}<li>Geçmiş kaydı bulunmuyor.</li>{% endfor %}</ol>
   {% if repair.admin_notes %}<h2>Admin notları</h2><p class="repair-issue">{{repair.admin_notes}}</p>{% endif %}
   </article>

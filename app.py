@@ -57,6 +57,13 @@ STATUS_TRANSITIONS = {
     'Tamamlandı': set(),
     'İptal Edildi': set(),
 }
+ORDER_TERMINAL_STATUSES = {'İptal Edildi', 'İptal'}
+REPAIR_TERMINAL_STATUSES = {'İptal Edildi', 'İptal'}
+CUSTOMER_ORDER_CANCELLABLE_STATUSES = {'Ödeme Bekleniyor', 'Ödeme Kontrol Ediliyor'}
+CUSTOMER_REPAIR_CANCELLABLE_STATUSES = {
+    'Yeni Talep','İnceleniyor','Fiyat Verildi','Müşteri Onayı Bekleniyor',
+    'Yeni','İletişime Geçildi','Onaylandı',
+}
 ADMIN_PERMISSION_KEYS = (
     'dashboard','products','stock','orders','customers','dealers','repairs',
     'settings','staff','audit',
@@ -247,6 +254,7 @@ def init_db():
     migrate_vehicle_catalog(db)
     migrate_vehicle_lighting(db)
     migrate_vehicle_fitment_submissions(db)
+    migrate_workflow_notifications(db)
 
 def migrate_order_inventory(db):
     if db.execute('PRAGMA user_version').fetchone()[0] >= 2:
@@ -803,6 +811,115 @@ def migrate_vehicle_fitment_submissions(db):
         db.rollback()
         raise
 
+def migrate_workflow_notifications(db):
+    if db.execute('PRAGMA user_version').fetchone()[0] >= 9:
+        return
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        for table in ('orders','repairs'):
+            columns={row['name'] for row in db.execute('PRAGMA table_info({})'.format(table))}
+            if 'cancel_reason' not in columns:
+                db.execute('ALTER TABLE {} ADD COLUMN cancel_reason TEXT'.format(table))
+
+        db.execute('''
+            CREATE TABLE IF NOT EXISTS notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                entity_type TEXT NOT NULL CHECK(entity_type IN ('order','repair')),
+                entity_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                target_url TEXT NOT NULL,
+                read_at TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+        ''')
+        db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_notifications_user_unread '
+            'ON notifications(user_id,read_at,created_at DESC,id DESC)'
+        )
+        db.execute('''
+            CREATE TRIGGER IF NOT EXISTS orders_cancelled_no_update
+            BEFORE UPDATE ON orders
+            WHEN OLD.status IN ('İptal Edildi','İptal')
+            BEGIN
+                SELECT RAISE(ABORT,'cancelled orders are immutable');
+            END
+        ''')
+        db.execute('''
+            CREATE TRIGGER IF NOT EXISTS orders_cancelled_no_delete
+            BEFORE DELETE ON orders
+            WHEN OLD.status IN ('İptal Edildi','İptal')
+            BEGIN
+                SELECT RAISE(ABORT,'cancelled orders are immutable');
+            END
+        ''')
+        db.execute('''
+            CREATE TRIGGER IF NOT EXISTS order_items_cancelled_no_insert
+            BEFORE INSERT ON order_items
+            WHEN EXISTS (
+                SELECT 1 FROM orders WHERE id=NEW.order_id AND status IN ('İptal Edildi','İptal')
+            )
+            BEGIN
+                SELECT RAISE(ABORT,'cancelled order items are immutable');
+            END
+        ''')
+        db.execute('''
+            CREATE TRIGGER IF NOT EXISTS order_items_cancelled_no_update
+            BEFORE UPDATE ON order_items
+            WHEN EXISTS (
+                SELECT 1 FROM orders WHERE id=OLD.order_id AND status IN ('İptal Edildi','İptal')
+            ) OR EXISTS (
+                SELECT 1 FROM orders WHERE id=NEW.order_id AND status IN ('İptal Edildi','İptal')
+            )
+            BEGIN
+                SELECT RAISE(ABORT,'cancelled order items are immutable');
+            END
+        ''')
+        db.execute('''
+            CREATE TRIGGER IF NOT EXISTS order_items_cancelled_no_delete
+            BEFORE DELETE ON order_items
+            WHEN EXISTS (
+                SELECT 1 FROM orders WHERE id=OLD.order_id AND status IN ('İptal Edildi','İptal')
+            )
+            BEGIN
+                SELECT RAISE(ABORT,'cancelled order items are immutable');
+            END
+        ''')
+        db.execute('''
+            CREATE TRIGGER IF NOT EXISTS repairs_cancelled_no_update
+            BEFORE UPDATE ON repairs
+            WHEN OLD.status IN ('İptal Edildi','İptal')
+            BEGIN
+                SELECT RAISE(ABORT,'cancelled repairs are immutable');
+            END
+        ''')
+        db.execute('''
+            CREATE TRIGGER IF NOT EXISTS repairs_cancelled_no_delete
+            BEFORE DELETE ON repairs
+            WHEN OLD.status IN ('İptal Edildi','İptal')
+            BEGIN
+                SELECT RAISE(ABORT,'cancelled repairs are immutable');
+            END
+        ''')
+        for table in ('order_status_history','repair_status_history'):
+            for operation in ('UPDATE','DELETE'):
+                trigger='{}_history_no_{}'.format(table,operation.lower())
+                db.execute('''
+                    CREATE TRIGGER IF NOT EXISTS {}
+                    BEFORE {} ON {}
+                    BEGIN
+                        SELECT RAISE(ABORT,'status history is immutable');
+                    END
+                '''.format(trigger,operation,table))
+        db.execute('PRAGMA user_version = 9')
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
 def validate_production_admin():
     if not IS_PRODUCTION:
         return
@@ -952,6 +1069,44 @@ def record_admin_audit(db,action,entity,entity_id=None,old_value=None,new_value=
             json.dumps(new_value,ensure_ascii=False,sort_keys=True,default=str) if new_value is not None else None,
             request.remote_addr,
         ),
+    )
+
+def create_notification(db,user_id,event_type,entity_type,entity_id,title,message,target_url):
+    if entity_type not in {'order','repair'} or not target_url.startswith('/') or target_url.startswith('//'):
+        raise ValueError('Invalid notification target.')
+    db.execute(
+        'INSERT INTO notifications(user_id,event_type,entity_type,entity_id,title,message,target_url) '
+        'VALUES (?,?,?,?,?,?,?)',
+        (user_id,event_type,entity_type,entity_id,title,message,target_url),
+    )
+
+def notify_admins(db,permission,event_type,entity_type,entity_id,title,message,target_url):
+    administrators=db.execute(
+        "SELECT id,role,admin_role FROM users WHERE active=1 AND role IN ('admin','staff')"
+    ).fetchall()
+    for administrator in administrators:
+        if permission in admin_permissions_for(administrator):
+            create_notification(
+                db,administrator['id'],event_type,entity_type,entity_id,
+                title,message,target_url,
+            )
+
+def notify_order_customer(db,order,event_type,message):
+    if order['user_id'] is None:
+        return
+    create_notification(
+        db,order['user_id'],event_type,'order',order['id'],
+        'Sipariş {} güncellendi'.format(order['order_no']),
+        message,url_for('order_confirmation',order_no=order['order_no']),
+    )
+
+def notify_repair_customer(db,repair,event_type,message):
+    if repair['user_id'] is None:
+        return
+    create_notification(
+        db,repair['user_id'],event_type,'repair',repair['id'],
+        'Tamir talebi {} güncellendi'.format(repair['ticket_no'] or repair['id']),
+        message,url_for('repair_account_detail',repair_id=repair['id']),
     )
 
 def settings():
@@ -1182,6 +1337,12 @@ def inject_context():
     if u: count=db.execute('SELECT COALESCE(SUM(quantity),0) FROM cart_items WHERE user_id=?',(u['id'],)).fetchone()[0]
     else: count=db.execute('SELECT COALESCE(SUM(quantity),0) FROM cart_items WHERE session_id=?',(session['cart_session'],)).fetchone()[0]
     admin_permissions=admin_permissions_for(u) if request.path.startswith('/admin') else set()
+    unread_notification_count=0
+    if u:
+        unread_notification_count=db.execute(
+            'SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL',
+            (u['id'],),
+        ).fetchone()[0]
     admin_role_label=''
     if u and u['role'] in {'admin','staff'}:
         if u['role']=='admin' and u['admin_role']=='super_admin':
@@ -1208,6 +1369,7 @@ def inject_context():
         'admin_permissions':admin_permissions,
         'admin_role_label':admin_role_label,
         'admin_notifications':notifications,
+        'unread_notification_count':unread_notification_count,
     }
 
 @app.route('/')
@@ -1492,6 +1654,50 @@ def account():
     u=current_user(); db=get_db(); orders=db.execute('SELECT * FROM orders WHERE user_id=? ORDER BY id DESC',(u['id'],)).fetchall()
     return render_template('account.html',u=u,orders=orders)
 
+@app.route('/bildirimler')
+@login_required
+def notification_list():
+    u=current_user()
+    rows=get_db().execute(
+        'SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 200',
+        (u['id'],),
+    ).fetchall()
+    return render_template('notifications.html',notifications=rows)
+
+@app.route('/bildirimler/tumunu-oku',methods=['POST'])
+@login_required
+def mark_all_notifications_read():
+    u=current_user()
+    get_db().execute(
+        'UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=? AND read_at IS NULL',
+        (u['id'],),
+    )
+    get_db().commit()
+    return redirect(url_for('notification_list'))
+
+@app.route('/bildirimler/<int:notification_id>',methods=['POST'])
+@login_required
+def handle_notification(notification_id):
+    u=current_user()
+    db=get_db()
+    notification=db.execute(
+        'SELECT * FROM notifications WHERE id=? AND user_id=?',
+        (notification_id,u['id']),
+    ).fetchone()
+    if not notification:
+        abort(404)
+    db.execute(
+        'UPDATE notifications SET read_at=COALESCE(read_at,CURRENT_TIMESTAMP) WHERE id=? AND user_id=?',
+        (notification_id,u['id']),
+    )
+    db.commit()
+    if request.form.get('action')=='open':
+        target=notification['target_url']
+        parsed=urlparse(target)
+        if target.startswith('/') and not target.startswith('//') and not parsed.netloc:
+            return redirect(target)
+    return redirect(url_for('notification_list'))
+
 @app.route('/cart')
 def cart():
     u=current_user(); db=get_db()
@@ -1638,6 +1844,19 @@ def create_order():
             'INSERT INTO order_status_history(order_id,actor_user_id,from_status,to_status,note) VALUES (?,?,?,?,?)',
             (order_id,user_id,None,'Ödeme Bekleniyor','Sipariş oluşturuldu'),
         )
+        notify_admins(
+            db,'orders','order_created','order',order_id,
+            'Yeni sipariş: {}'.format(order_no),
+            '{} tarafından yeni sipariş oluşturuldu.'.format(request.form['name']),
+            url_for('admin_order_detail',order_id=order_id),
+        )
+        if user_id is not None:
+            create_notification(
+                db,user_id,'order_created','order',order_id,
+                'Siparişiniz alındı: {}'.format(order_no),
+                'Siparişiniz alındı ve ödeme kontrolü bekliyor.',
+                url_for('order_confirmation',order_no=order_no),
+            )
         db.execute('DELETE FROM cart_items WHERE '+cart_column+'=?',(cart_owner,))
         db.commit()
         session.pop('checkout_idempotency_key',None)
@@ -1653,12 +1872,130 @@ def record_stock_movement(db,product_id,product_name,product_code,movement_type,
         (product_id,order_id,actor_user_id,product_name,product_code,movement_type,quantity_delta,stock_before,stock_after,notes),
     )
 
+def cancel_order_record(db,order,reason,actor_user_id,is_admin):
+    stock_state=order['stock_state']
+    if stock_state=='deducted':
+        items=db.execute(
+            'SELECT product_id,SUM(quantity) quantity,MAX(name) name,MAX(product_code) product_code '
+            'FROM order_items WHERE order_id=? GROUP BY product_id',
+            (order['id'],),
+        ).fetchall()
+        for item in items:
+            product=db.execute(
+                'SELECT stock,stock_code,code,name FROM products WHERE id=?',
+                (item['product_id'],),
+            ).fetchone()
+            if not product:
+                return 'Ürün kaydı bulunamadı; stok iadesi güvenli biçimde yapılamadığı için iptal durduruldu.'
+            before=product['stock']
+            after=before+item['quantity']
+            db.execute('UPDATE products SET stock=? WHERE id=?',(after,item['product_id']))
+            record_stock_movement(
+                db,item['product_id'],product['name'],product['stock_code'] or product['code'] or item['product_code'],
+                'order_return',item['quantity'],before,after,
+                actor_user_id=actor_user_id,order_id=order['id'],notes=reason,
+            )
+        stock_state='returned'
+
+    payment_status='refund_required' if order['payment_status']=='approved' else 'cancelled'
+    db.execute(
+        "UPDATE orders SET status='İptal Edildi',payment_status=?,stock_state=?,cancel_reason=? WHERE id=?",
+        (payment_status,stock_state,reason,order['id']),
+    )
+    db.execute(
+        'INSERT INTO order_status_history(order_id,actor_user_id,from_status,to_status,note) VALUES (?,?,?,?,?)',
+        (order['id'],actor_user_id,order['status'],'İptal Edildi',reason),
+    )
+    if is_admin:
+        record_admin_audit(
+            db,'order_status_changed','order',order['id'],
+            {'status':order['status'],'payment_status':order['payment_status'],'stock_state':order['stock_state']},
+            {'status':'İptal Edildi','payment_status':payment_status,'stock_state':stock_state,'cancel_reason':reason},
+        )
+    else:
+        notify_admins(
+            db,'orders','order_cancelled','order',order['id'],
+            'Sipariş iptal edildi: {}'.format(order['order_no']),
+            'Sipariş müşteri tarafından iptal edildi. Neden: {}'.format(reason),
+            url_for('admin_order_detail',order_id=order['id']),
+        )
+    notify_order_customer(
+        db,order,'order_cancelled',
+        'Siparişiniz iptal edildi. Neden: {}'.format(reason),
+    )
+    return None
+
 @app.route('/siparis/<order_no>')
 def order_confirmation(order_no):
     db=get_db(); u=current_user(); o=db.execute('SELECT * FROM orders WHERE order_no=?',(order_no,)).fetchone()
-    if not o or (u is None and o['user_id'] is not None) or (u and o['user_id'] != u['id'] and u['role']!='admin'): return redirect(url_for('index'))
+    if not o:
+        return redirect(url_for('index'))
+    is_admin=bool(u and u['role']=='admin')
+    if o['user_id'] is not None:
+        authorized=bool(u and (o['user_id']==u['id'] or is_admin))
+    else:
+        authorized=is_admin or bool(
+            session.get('cart_session') and session.get('cart_session')==o['cart_session_id']
+        )
+    if not authorized:
+        return redirect(url_for('index'))
     items=db.execute('SELECT * FROM order_items WHERE order_id=?',(o['id'],)).fetchall()
-    return render_template('order_confirmation.html',o=o,items=items)
+    history=db.execute(
+        'SELECT from_status,to_status,note,created_at FROM order_status_history '
+        'WHERE order_id=? ORDER BY id',(o['id'],),
+    ).fetchall()
+    can_cancel=bool(
+        not is_admin and o['status'] in CUSTOMER_ORDER_CANCELLABLE_STATUSES
+        and (o['user_id']==(u['id'] if u else None) or (u is None and o['cart_session_id']==session.get('cart_session')))
+    )
+    return render_template(
+        'order_confirmation.html',o=o,items=items,history=history,
+        can_cancel_order=can_cancel,
+    )
+
+@app.route('/siparis/<order_no>/iptal',methods=['POST'])
+def cancel_customer_order(order_no):
+    db=get_db()
+    u=current_user()
+    reason=request.form.get('cancellation_reason','').strip()
+    if not reason or len(reason)>1000:
+        flash('Sipariş iptali için en fazla 1000 karakterlik bir neden girilmelidir.','error')
+        return redirect(url_for('order_confirmation',order_no=order_no))
+    try:
+        db.execute('BEGIN IMMEDIATE')
+        order=db.execute('SELECT * FROM orders WHERE order_no=?',(order_no,)).fetchone()
+        if not order:
+            abort(404)
+        if order['user_id'] is not None:
+            authorized=bool(u and order['user_id']==u['id'])
+        else:
+            authorized=bool(
+                u is None and session.get('cart_session')
+                and session.get('cart_session')==order['cart_session_id']
+            )
+        if not authorized:
+            abort(404)
+        if order['status'] in ORDER_TERMINAL_STATUSES:
+            db.rollback()
+            flash('İptal edilmiş sipariş yeniden değiştirilemez.','error')
+            return redirect(url_for('order_confirmation',order_no=order_no))
+        if order['status'] not in CUSTOMER_ORDER_CANCELLABLE_STATUSES:
+            db.rollback()
+            flash('Sipariş bu aşamada müşteri tarafından iptal edilemez.','error')
+            return redirect(url_for('order_confirmation',order_no=order_no))
+        error=cancel_order_record(
+            db,order,reason,u['id'] if u else None,is_admin=False,
+        )
+        if error:
+            db.rollback()
+            flash(error,'error')
+            return redirect(url_for('order_confirmation',order_no=order_no))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    flash('Sipariş iptal edildi.','success')
+    return redirect(url_for('order_confirmation',order_no=order_no))
 
 @app.route('/siparis-takip')
 @login_required
@@ -1710,6 +2047,17 @@ def repair_request():
                 'INSERT INTO repair_status_history(repair_id,actor_user_id,from_status,to_status,note) VALUES (?,?,?,?,?)',
                 (repair_id,u['id'] if u else None,None,'Yeni Talep','Müşteri talebi oluşturdu'),
             )
+            notify_admins(
+                db,'repairs','repair_created','repair',repair_id,
+                'Yeni tamir talebi: {}'.format(ticket_no),
+                '{} yeni bir tamir talebi oluşturdu.'.format(fields['name']),
+                url_for('admin_repair_detail',repair_id=repair_id),
+            )
+            if u:
+                notify_repair_customer(
+                    db,{'id':repair_id,'user_id':u['id'],'ticket_no':ticket_no},
+                    'repair_created','Tamir talebiniz alındı.',
+                )
             db.commit()
         except Exception:
             db.rollback()
@@ -1729,7 +2077,7 @@ def repair_tracking(token):
         abort(404)
     tracking_hash=hashlib.sha256(token.encode('utf-8')).hexdigest()
     repair=get_db().execute(
-        'SELECT ticket_no,status,created_at,updated_at FROM repairs WHERE tracking_hash=?',
+        'SELECT id,ticket_no,status,created_at,updated_at,cancel_reason FROM repairs WHERE tracking_hash=?',
         (tracking_hash,),
     ).fetchone()
     if not repair:
@@ -1739,7 +2087,112 @@ def repair_tracking(token):
         'WHERE repair_id=(SELECT id FROM repairs WHERE tracking_hash=?) ORDER BY id',
         (tracking_hash,),
     ).fetchall()
-    return render_template('repair_tracking.html',repair=repair,history=history)
+    return render_template(
+        'repair_tracking.html',repair=repair,history=history,
+        can_cancel_repair=repair['status'] in CUSTOMER_REPAIR_CANCELLABLE_STATUSES,
+        cancel_url=url_for('cancel_repair_by_token',token=token),
+    )
+
+def cancel_customer_repair_record(db,repair,reason,actor_user_id):
+    if repair['status'] in REPAIR_TERMINAL_STATUSES:
+        return 'İptal edilmiş tamir talebi yeniden değiştirilemez.'
+    if repair['status'] not in CUSTOMER_REPAIR_CANCELLABLE_STATUSES:
+        return 'Tamir talebi bu aşamada müşteri tarafından iptal edilemez.'
+    db.execute(
+        "UPDATE repairs SET status='İptal Edildi',cancel_reason=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+        (reason,repair['id']),
+    )
+    db.execute(
+        'INSERT INTO repair_status_history(repair_id,actor_user_id,from_status,to_status,note) VALUES (?,?,?,?,?)',
+        (repair['id'],actor_user_id,repair['status'],'İptal Edildi',reason),
+    )
+    notify_admins(
+        db,'repairs','repair_cancelled','repair',repair['id'],
+        'Tamir talebi iptal edildi: {}'.format(repair['ticket_no'] or repair['id']),
+        'Tamir talebi müşteri tarafından iptal edildi. Neden: {}'.format(reason),
+        url_for('admin_repair_detail',repair_id=repair['id']),
+    )
+    notify_repair_customer(
+        db,repair,'repair_cancelled',
+        'Tamir talebiniz iptal edildi. Neden: {}'.format(reason),
+    )
+    return None
+
+@app.route('/tamir-takip/<token>/iptal',methods=['POST'])
+def cancel_repair_by_token(token):
+    if not token or len(token)>100:
+        abort(404)
+    tracking_hash=hashlib.sha256(token.encode('utf-8')).hexdigest()
+    reason=request.form.get('cancellation_reason','').strip()
+    if not reason or len(reason)>1000:
+        flash('Tamir talebi iptali için en fazla 1000 karakterlik bir neden girilmelidir.','error')
+        return redirect(url_for('repair_tracking',token=token))
+    db=get_db()
+    try:
+        db.execute('BEGIN IMMEDIATE')
+        repair=db.execute(
+            'SELECT * FROM repairs WHERE tracking_hash=?',(tracking_hash,),
+        ).fetchone()
+        if not repair:
+            abort(404)
+        error=cancel_customer_repair_record(db,repair,reason,None)
+        if error:
+            db.rollback()
+            flash(error,'error')
+            return redirect(url_for('repair_tracking',token=token))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    flash('Tamir talebi iptal edildi.','success')
+    return redirect(url_for('repair_tracking',token=token))
+
+@app.route('/hesabim/tamir/<int:repair_id>')
+@login_required
+def repair_account_detail(repair_id):
+    u=current_user()
+    db=get_db()
+    repair=db.execute(
+        'SELECT * FROM repairs WHERE id=? AND user_id=?',(repair_id,u['id']),
+    ).fetchone()
+    if not repair:
+        abort(404)
+    history=db.execute(
+        'SELECT from_status,to_status,note,created_at FROM repair_status_history '
+        'WHERE repair_id=? ORDER BY id',(repair_id,),
+    ).fetchall()
+    return render_template(
+        'repair_account_detail.html',repair=repair,history=history,
+        can_cancel_repair=repair['status'] in CUSTOMER_REPAIR_CANCELLABLE_STATUSES,
+    )
+
+@app.route('/hesabim/tamir/<int:repair_id>/iptal',methods=['POST'])
+@login_required
+def cancel_account_repair(repair_id):
+    u=current_user()
+    reason=request.form.get('cancellation_reason','').strip()
+    if not reason or len(reason)>1000:
+        flash('Tamir talebi iptali için en fazla 1000 karakterlik bir neden girilmelidir.','error')
+        return redirect(url_for('repair_account_detail',repair_id=repair_id))
+    db=get_db()
+    try:
+        db.execute('BEGIN IMMEDIATE')
+        repair=db.execute(
+            'SELECT * FROM repairs WHERE id=? AND user_id=?',(repair_id,u['id']),
+        ).fetchone()
+        if not repair:
+            abort(404)
+        error=cancel_customer_repair_record(db,repair,reason,u['id'])
+        if error:
+            db.rollback()
+            flash(error,'error')
+            return redirect(url_for('repair_account_detail',repair_id=repair_id))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    flash('Tamir talebi iptal edildi.','success')
+    return redirect(url_for('repair_account_detail',repair_id=repair_id))
 
 @app.route('/admin')
 @admin_required
@@ -4251,72 +4704,68 @@ def update_order_status(order_id):
         if not order:
             abort(404)
         current=order['status']
+        if current in ORDER_TERMINAL_STATUSES:
+            db.rollback()
+            flash('İptal edilmiş sipariş terminal durumdadır ve değiştirilemez.','error')
+            return redirect(url_for('admin_order_detail',order_id=order_id))
         if target==current:
             db.commit()
             return redirect(url_for('admin_order_detail',order_id=order_id))
-        allowed_transitions=STATUS_TRANSITIONS.get(current,{'Ödeme Bekleniyor','İptal Edildi'})
+        allowed_transitions=STATUS_TRANSITIONS.get(current,set())
         if target not in allowed_transitions:
             db.rollback()
             flash('Bu sipariş durumu geçişine izin verilmiyor.','error')
             return redirect(url_for('admin_order_detail',order_id=order_id))
 
-        note=request.form.get('note','').strip()
-        stock_state=order['stock_state']
         if target=='İptal Edildi':
+            reason=request.form.get('cancellation_reason','').strip()
+            if not reason:
+                reason=request.form.get('note','').strip()
+            if not reason or len(reason)>1000:
+                db.rollback()
+                flash('Sipariş iptali için en fazla 1000 karakterlik bir neden girilmelidir.','error')
+                return redirect(url_for('admin_order_detail',order_id=order_id))
             requires_confirmation=(
                 order['payment_status']=='approved'
                 or current in {'Ödeme Onaylandı','Hazırlanıyor','Kargoya Verildi'}
             )
-            if requires_confirmation and (
-                request.form.get('admin_cancel_confirm')!='on' or not note
-            ):
+            if requires_confirmation and request.form.get('admin_cancel_confirm')!='on':
                 db.rollback()
-                flash('Ödeme alınmış veya kargolanmış sipariş iptali için yönetici onayı ve gerekçe girilmelidir.','error')
+                flash('Ödeme alınmış veya kargolanmış sipariş iptali yönetici onayı gerektirir.','error')
                 return redirect(url_for('admin_order_detail',order_id=order_id))
-            if stock_state=='deducted':
-                items=db.execute(
-                    'SELECT product_id,SUM(quantity) quantity,MAX(name) name,MAX(product_code) product_code '
-                    'FROM order_items WHERE order_id=? GROUP BY product_id',
-                    (order_id,),
-                ).fetchall()
-                for item in items:
-                    product=db.execute('SELECT stock,stock_code,code,name FROM products WHERE id=?',(item['product_id'],)).fetchone()
-                    if not product:
-                        db.rollback()
-                        flash('Ürün kaydı bulunamadı; stok iadesi güvenli biçimde yapılamadığı için iptal durduruldu.','error')
-                        return redirect(url_for('admin_order_detail',order_id=order_id))
-                    before=product['stock']
-                    after=before+item['quantity']
-                    db.execute('UPDATE products SET stock=? WHERE id=?',(after,item['product_id']))
-                    record_stock_movement(
-                        db,item['product_id'],product['name'],product['stock_code'] or product['code'] or item['product_code'],
-                        'order_return',item['quantity'],before,after,
-                        actor_user_id=current_user()['id'],order_id=order_id,
-                        notes=note or 'Sipariş iptali nedeniyle stok iadesi',
-                    )
-                stock_state='returned'
-        payment_status=order['payment_status']
-        if target=='Ödeme Bekleniyor':
-            payment_status='pending'
-        elif target=='Ödeme Kontrol Ediliyor':
-            payment_status='checking'
-        elif target=='Ödeme Onaylandı':
-            payment_status='approved'
-        elif target=='İptal Edildi':
-            payment_status='refund_required' if payment_status=='approved' else 'cancelled'
-        db.execute(
-            'UPDATE orders SET status=?,payment_status=?,stock_state=? WHERE id=?',
-            (target,payment_status,stock_state,order_id),
-        )
-        db.execute(
-            'INSERT INTO order_status_history(order_id,actor_user_id,from_status,to_status,note) VALUES (?,?,?,?,?)',
-            (order_id,current_user()['id'],current,target,note or None),
-        )
-        record_admin_audit(
-            db,'order_status_changed','order',order_id,
-            {'status':current,'payment_status':order['payment_status'],'stock_state':order['stock_state']},
-            {'status':target,'payment_status':payment_status,'stock_state':stock_state,'note':note or None},
-        )
+            error=cancel_order_record(
+                db,order,reason,current_user()['id'],is_admin=True,
+            )
+            if error:
+                db.rollback()
+                flash(error,'error')
+                return redirect(url_for('admin_order_detail',order_id=order_id))
+        else:
+            note=request.form.get('note','').strip()[:2000]
+            payment_status=order['payment_status']
+            if target=='Ödeme Bekleniyor':
+                payment_status='pending'
+            elif target=='Ödeme Kontrol Ediliyor':
+                payment_status='checking'
+            elif target=='Ödeme Onaylandı':
+                payment_status='approved'
+            db.execute(
+                'UPDATE orders SET status=?,payment_status=? WHERE id=?',
+                (target,payment_status,order_id),
+            )
+            db.execute(
+                'INSERT INTO order_status_history(order_id,actor_user_id,from_status,to_status,note) VALUES (?,?,?,?,?)',
+                (order_id,current_user()['id'],current,target,note or None),
+            )
+            record_admin_audit(
+                db,'order_status_changed','order',order_id,
+                {'status':current,'payment_status':order['payment_status'],'stock_state':order['stock_state']},
+                {'status':target,'payment_status':payment_status,'stock_state':order['stock_state'],'note':note or None},
+            )
+            notify_order_customer(
+                db,order,'order_status_changed',
+                'Sipariş durumunuz "{}" olarak güncellendi.'.format(target),
+            )
         db.commit()
     except Exception:
         db.rollback()
@@ -4545,19 +4994,37 @@ def update_repair_status(repair_id):
     if status not in REPAIR_STATUSES:
         abort(400)
     db=get_db()
-    repair=db.execute('SELECT * FROM repairs WHERE id=?',(repair_id,)).fetchone()
-    if not repair:
-        abort(404)
-    note=request.form.get('note','').strip()[:2000]
-    old={'status':repair['status'],'admin_notes':repair['admin_notes']}
-    notes=repair['admin_notes'] or ''
-    if note:
-        notes=(notes+'\n' if notes else '')+note
     try:
         db.execute('BEGIN IMMEDIATE')
+        repair=db.execute('SELECT * FROM repairs WHERE id=?',(repair_id,)).fetchone()
+        if not repair:
+            abort(404)
+        if repair['status'] in REPAIR_TERMINAL_STATUSES:
+            db.rollback()
+            flash('İptal edilmiş tamir talebi terminal durumdadır ve değiştirilemez.','error')
+            return redirect(url_for('admin_repair_detail',repair_id=repair_id))
+        if status==repair['status']:
+            db.commit()
+            return redirect(url_for('admin_repair_detail',repair_id=repair_id))
+        note=request.form.get('note','').strip()[:2000]
+        reason=''
+        if status=='İptal Edildi':
+            reason=request.form.get('cancellation_reason','').strip() or note
+            if not reason or len(reason)>1000:
+                db.rollback()
+                flash('Tamir talebi iptali için en fazla 1000 karakterlik bir neden girilmelidir.','error')
+                return redirect(url_for('admin_repair_detail',repair_id=repair_id))
+            note=reason
+        old={
+            'status':repair['status'],'admin_notes':repair['admin_notes'],
+            'cancel_reason':repair['cancel_reason'],
+        }
+        notes=repair['admin_notes'] or ''
+        if note:
+            notes=(notes+'\n' if notes else '')+note
         db.execute(
-            'UPDATE repairs SET status=?,admin_notes=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',
-            (status,notes,repair_id),
+            'UPDATE repairs SET status=?,admin_notes=?,cancel_reason=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',
+            (status,notes,reason or repair['cancel_reason'],repair_id),
         )
         actor=current_user()
         db.execute(
@@ -4566,7 +5033,12 @@ def update_repair_status(repair_id):
         )
         record_admin_audit(
             db,'repair_status_changed','repair',repair_id,old,
-            {'status':status,'admin_notes':notes},
+            {'status':status,'admin_notes':notes,'cancel_reason':reason or repair['cancel_reason']},
+        )
+        notify_repair_customer(
+            db,repair,'repair_status_changed',
+            'Tamir talebinizin durumu "{}" olarak güncellendi.'.format(status)
+            +(' Neden: {}'.format(reason) if reason else ''),
         )
         db.commit()
     except Exception:
@@ -4583,7 +5055,7 @@ def admin_repair_detail(repair_id):
         abort(404)
     history=db.execute(
         'SELECT h.*,u.name actor_name FROM repair_status_history h '
-        'LEFT JOIN users u ON u.id=h.actor_user_id WHERE h.repair_id=? ORDER BY h.id DESC',
+        'LEFT JOIN users u ON u.id=h.actor_user_id WHERE h.repair_id=? ORDER BY h.id',
         (repair_id,),
     ).fetchall()
     whatsapp='https://wa.me/{}'.format(re.sub(r'\D','',repair['phone'] or ''))

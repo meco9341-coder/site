@@ -71,7 +71,7 @@ class AdminConsoleTests(unittest.TestCase):
         self.assertIn('Genel Bakış'.encode(),response.data)
 
     def test_admin_console_pages_render(self):
-        for path in ('/admin/musteriler','/admin/bayiler','/admin/talepler','/admin/staff','/admin/audit','/admin/ayarlar','/admin/araclar'):
+        for path in ('/admin/musteriler','/admin/bayiler','/admin/talepler','/admin/staff','/admin/audit','/admin/ayarlar','/admin/araclar','/bildirimler'):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code,200)
 
@@ -695,6 +695,135 @@ class AdminConsoleTests(unittest.TestCase):
             'csrf_token':self.token_for_admin_post(),'status':'Arka Kapı','note':'',
         })
         self.assertEqual(response.status_code,400)
+
+    def test_admin_repair_cancellation_requires_reason_and_cannot_be_reopened(self):
+        self.create_repair(flask_app.test_client())
+        with flask_app.app_context():
+            repair_id=get_db().execute('SELECT id FROM repairs ORDER BY id DESC LIMIT 1').fetchone()['id']
+        self.client.post('/admin/talep/{}/durum'.format(repair_id),data={
+            'csrf_token':self.token_for_admin_post(),'status':'İptal Edildi',
+        })
+        with flask_app.app_context():
+            self.assertEqual(get_db().execute(
+                'SELECT status FROM repairs WHERE id=?',(repair_id,),
+            ).fetchone()[0],'Yeni Talep')
+        response=self.client.post('/admin/talep/{}/durum'.format(repair_id),data={
+            'csrf_token':self.token_for_admin_post(),'status':'İptal Edildi',
+            'cancellation_reason':'Parça temin edilemedi.',
+        })
+        self.assertEqual(response.status_code,302)
+        self.client.post('/admin/talep/{}/durum'.format(repair_id),data={
+            'csrf_token':self.token_for_admin_post(),'status':'İnceleniyor',
+            'note':'Tekrar açmayı dene',
+        })
+        with flask_app.app_context():
+            repair=get_db().execute(
+                'SELECT status,cancel_reason FROM repairs WHERE id=?',(repair_id,),
+            ).fetchone()
+            self.assertEqual(tuple(repair),('İptal Edildi','Parça temin edilemedi.'))
+
+    def test_customer_repair_notifications_cancel_lock_and_oldest_first_history(self):
+        with flask_app.app_context():
+            db=get_db()
+            db.execute(
+                'INSERT INTO users(name,email,password,role) VALUES (?,?,?,?)',
+                ('Repair customer','repair-customer@example.test',
+                 generate_password_hash('RepairCustomerPassword!2026'),'customer'),
+            )
+            db.commit()
+            customer_id=db.execute(
+                'SELECT id FROM users WHERE email=?',('repair-customer@example.test',),
+            ).fetchone()['id']
+        customer=flask_app.test_client()
+        self.login(customer,'repair-customer@example.test','RepairCustomerPassword!2026')
+        self.create_repair(customer)
+        with flask_app.app_context():
+            db=get_db()
+            repair=db.execute(
+                'SELECT id,ticket_no FROM repairs ORDER BY id DESC LIMIT 1',
+            ).fetchone()
+            repair_id=repair['id']
+
+        for status in ('İnceleniyor','Fiyat Verildi'):
+            self.client.post('/admin/talep/{}/durum'.format(repair_id),data={
+                'csrf_token':self.token_for_admin_post(),'status':status,
+                'note':'Durum güncellendi',
+            })
+
+        notifications=customer.get('/bildirimler')
+        self.assertEqual(notifications.status_code,200)
+        with flask_app.app_context():
+            db=get_db()
+            events=[row['event_type'] for row in db.execute(
+                'SELECT event_type FROM notifications WHERE user_id=? ORDER BY id',
+                (customer_id,),
+            )]
+            self.assertEqual(
+                events,['repair_created','repair_status_changed','repair_status_changed'],
+            )
+            notification_id=db.execute(
+                "SELECT id FROM notifications WHERE user_id=? AND event_type='repair_created'",
+                (customer_id,),
+            ).fetchone()['id']
+        opened=customer.post('/bildirimler/{}'.format(notification_id),data={
+            'csrf_token':self.csrf(notifications),'action':'open',
+        })
+        self.assertEqual(opened.status_code,302)
+        self.assertEqual(opened.location,'/hesabim/tamir/{}'.format(repair_id))
+        self.assertEqual(customer.get(opened.location).status_code,200)
+
+        detail=customer.get(opened.location)
+        cancelled=customer.post('/hesabim/tamir/{}/iptal'.format(repair_id),data={
+            'csrf_token':self.csrf(detail),'cancellation_reason':'Aracı başka yerde yaptıracağım.',
+        })
+        self.assertEqual(cancelled.status_code,302)
+        with flask_app.app_context():
+            db=get_db()
+            repair_row=db.execute(
+                'SELECT status,cancel_reason FROM repairs WHERE id=?',(repair_id,),
+            ).fetchone()
+            self.assertEqual(
+                tuple(repair_row),('İptal Edildi','Aracı başka yerde yaptıracağım.'),
+            )
+            history=[row['to_status'] for row in db.execute(
+                'SELECT to_status FROM repair_status_history WHERE repair_id=? ORDER BY id',
+                (repair_id,),
+            )]
+            self.assertEqual(history,['Yeni Talep','İnceleniyor','Fiyat Verildi','İptal Edildi'])
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE repairs SET status='İşlemde' WHERE id=?",(repair_id,))
+            db.rollback()
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM notifications WHERE user_id=? AND event_type='repair_cancelled'",
+                (customer_id,),
+            ).fetchone()[0],1)
+
+        admin_detail=self.client.get('/admin/talep/{}'.format(repair_id))
+        history_markup=admin_detail.data.decode().split('<ol class="repair-history">',1)[1].split('</ol>',1)[0]
+        self.assertLess(history_markup.index('Yeni Talep'),history_markup.index('İnceleniyor'))
+        self.assertLess(history_markup.index('İnceleniyor'),history_markup.index('Fiyat Verildi'))
+        rejected=self.client.post('/admin/talep/{}/durum'.format(repair_id),data={
+            'csrf_token':self.token_for_admin_post(),'status':'İşlemde','note':'Tekrar aç',
+        })
+        self.assertEqual(rejected.status_code,302)
+        with flask_app.app_context():
+            self.assertEqual(get_db().execute(
+                'SELECT status FROM repairs WHERE id=?',(repair_id,),
+            ).fetchone()[0],'İptal Edildi')
+            with self.assertRaises(sqlite3.IntegrityError):
+                get_db().execute('DELETE FROM repair_status_history WHERE repair_id=?',(repair_id,))
+            get_db().rollback()
+
+        unread=customer.get('/bildirimler')
+        all_read=customer.post('/bildirimler/tumunu-oku',data={
+            'csrf_token':self.csrf(unread),
+        })
+        self.assertEqual(all_read.status_code,302)
+        with flask_app.app_context():
+            self.assertEqual(get_db().execute(
+                'SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL',
+                (customer_id,),
+            ).fetchone()[0],0)
 
 
 if __name__=='__main__':

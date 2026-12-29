@@ -8,6 +8,8 @@
     <p><strong>Talep numarası:</strong> {{repair.ticket_no}}</p>
     <p><strong>Güncel durum:</strong> <span class="status-badge">{{repair.status}}</span></p>
     <p><strong>Son güncelleme:</strong> {{repair.updated_at or repair.created_at}}</p>
+    {% if repair.status in ['İptal Edildi','İptal'] %}<p><strong>İptal nedeni:</strong> {{repair.cancel_reason or 'Eski kayıtta iptal nedeni bulunmuyor.'}}</p>{% endif %}
+    {% if can_cancel_repair %}<form method="post" action="{{cancel_url}}" class="form" style="margin-top:16px"><label>İptal nedeni<textarea name="cancellation_reason" maxlength="1000" required></textarea></label><button class="btn outline">Talebi iptal et</button></form>{% endif %}
   </article>
   <section class="panel" style="padding:24px;margin-top:18px"><h2>İşlem geçmişi</h2>
     <ol>{% for item in history %}<li style="margin:14px 0"><strong>{{item.to_status}}</strong> · {{item.created_at}}</li>{% endfor %}</ol>

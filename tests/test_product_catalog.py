@@ -633,7 +633,7 @@ class ProductCatalogTests(unittest.TestCase):
                 self.assertEqual(tuple(product),('Legacy lamp','OLD-1','F30','Keep this description',3,'legacy.png',None))
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM product_compatibility').fetchone()[0],0)
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM product_images').fetchone()[0],0)
-                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],8)
+                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],9)
                 self.assertIn(
                     'vehicle_body_id',
                     {row['name'] for row in db.execute('PRAGMA table_info(product_compatibility)')},
@@ -659,7 +659,7 @@ class ProductCatalogTests(unittest.TestCase):
                 'FROM product_compatibility WHERE product_id=?',(product_id,),
             ).fetchone()
             self.assertEqual(tuple(fitment),('BMW','3 Serisi','F30',2012,2018,'H7',None,'verified'))
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],8)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],9)
             self.assertEqual(list(db.execute('PRAGMA foreign_key_check')),[])
 
     def test_fitment_submission_migration_preserves_existing_lighting_records(self):
@@ -692,7 +692,7 @@ class ProductCatalogTests(unittest.TestCase):
         with flask_app.app_context():
             init_db()
             db=get_db()
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],8)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],9)
             self.assertEqual(
                 tuple(db.execute(
                     'SELECT configuration_name,verification_status FROM vehicle_light_configurations WHERE id=?',

@@ -10,6 +10,7 @@
     <p><strong>Sipariş tipi:</strong> {{'Bayi' if order.buyer_type=='dealer' else 'Normal müşteri'}}</p>
     <p><strong>Ödeme yöntemi:</strong> Havale / EFT</p>
     {% if order.customer_note %}<p><strong>Müşteri notu:</strong><br>{{order.customer_note}}</p>{% endif %}
+    {% if order.status in ['İptal Edildi','İptal'] %}<p><strong>İptal nedeni:</strong> {{order.cancel_reason or 'Eski kayıtta iptal nedeni bulunmuyor.'}}</p>{% endif %}
     <h2>Sipariş ve ödeme</h2>
     <p>Tarih: {{order.created_at}}</p>
     <p>Sipariş durumu: <strong>{{order.status}}</strong></p>
@@ -28,6 +29,7 @@
   </section>
   <section class="panel">
     <h2>Durum işlemi</h2>
+    {% if order.status not in ['İptal Edildi','İptal'] %}
     <form class="form" method="post" action="/admin/siparis/{{order.id}}/durum">
       <select name="status">
         {% for status in statuses %}
@@ -35,9 +37,11 @@
         {% endfor %}
       </select>
       <label><input type="checkbox" name="admin_cancel_confirm"> Ödemesi onaylanmış/hazırlanan/kargolanan sipariş iptalini yönetici olarak onaylıyorum</label>
-      <textarea name="note" placeholder="Durum notu / ileri aşamadaki iptal gerekçesi"></textarea>
+      <textarea name="note" placeholder="Durum notu"></textarea>
+      <label>İptal nedeni (iptal seçildiğinde zorunlu)<textarea name="cancellation_reason" maxlength="1000"></textarea></label>
       <button class="btn primary">Durumu güncelle</button>
     </form>
+    {% else %}<p>İptal edilmiş sipariş terminal durumdadır ve değiştirilemez.</p>{% endif %}
   </section>
 </div>
 <section class="panel" style="margin-top:20px">

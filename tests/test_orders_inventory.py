@@ -277,7 +277,12 @@ class OrderInventoryTests(unittest.TestCase):
         with flask_app.app_context():
             order_id=get_db().execute('SELECT id FROM orders').fetchone()[0]
         self.admin_status(admin,order_id,'İptal Edildi')
-        self.admin_status(admin,order_id,'İptal Edildi')
+        with flask_app.app_context():
+            self.assertEqual(get_db().execute(
+                'SELECT status FROM orders WHERE id=?',(order_id,),
+            ).fetchone()[0],'Ödeme Bekleniyor')
+        self.admin_status(admin,order_id,'İptal Edildi',note='Müşteri talebi')
+        self.admin_status(admin,order_id,'İptal Edildi',note='Tekrar deneme')
         with flask_app.app_context():
             db=get_db()
             self.assertEqual(db.execute('SELECT stock FROM products WHERE id=?',(product_id,)).fetchone()[0],2)
@@ -303,7 +308,7 @@ class OrderInventoryTests(unittest.TestCase):
             db.commit()
         admin=flask_app.test_client()
         self.login_admin(admin)
-        self.admin_status(admin,order_id,'İptal Edildi')
+        self.admin_status(admin,order_id,'İptal Edildi',note='Eski sipariş iptali')
         with flask_app.app_context():
             db=get_db()
             self.assertEqual(db.execute('SELECT stock FROM products WHERE id=?',(product_id,)).fetchone()[0],3)
@@ -338,6 +343,86 @@ class OrderInventoryTests(unittest.TestCase):
         with flask_app.app_context():
             order=get_db().execute('SELECT status,stock_state FROM orders WHERE id=?',(order_id,)).fetchone()
             self.assertEqual(tuple(order),('İptal Edildi','legacy'))
+
+    def test_customer_can_cancel_owned_unpaid_order_and_get_persistent_notifications(self):
+        customer_id=self.create_user('cancel-customer@example.test')
+        product_id=self.create_product(stock=3)
+        customer=flask_app.test_client()
+        self.login(customer,'cancel-customer@example.test')
+        self.put_in_cart(customer,product_id)
+        self.create_order(customer)
+        with flask_app.app_context():
+            db=get_db()
+            order=db.execute('SELECT id,order_no FROM orders').fetchone()
+            order_id=order['id']
+            order_no=order['order_no']
+
+        confirmation=customer.get('/siparis/{}'.format(order_no))
+        response=customer.post('/siparis/{}/iptal'.format(order_no),data={
+            'csrf_token':self.csrf_token(confirmation),
+            'cancellation_reason':'Yanlış ürünü seçtim.',
+        })
+        self.assertEqual(response.status_code,302)
+        with flask_app.app_context():
+            db=get_db()
+            cancelled=db.execute(
+                'SELECT status,cancel_reason,stock_state FROM orders WHERE id=?',(order_id,),
+            ).fetchone()
+            self.assertEqual(tuple(cancelled),('İptal Edildi','Yanlış ürünü seçtim.','returned'))
+            self.assertEqual(db.execute(
+                'SELECT stock FROM products WHERE id=?',(product_id,),
+            ).fetchone()[0],3)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM notifications WHERE user_id=? AND event_type IN ('order_created','order_cancelled')",
+                (customer_id,),
+            ).fetchone()[0],2)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM notifications WHERE user_id=(SELECT id FROM users WHERE email='admin@batmanfarstop.local') "
+                "AND event_type IN ('order_created','order_cancelled')",
+            ).fetchone()[0],2)
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE orders SET status='Hazırlanıyor' WHERE id=?",(order_id,))
+            db.rollback()
+            for statement in (
+                "INSERT INTO order_items(order_id,quantity,unit_price,name) VALUES (?,1,1,'Extra')",
+                'UPDATE order_items SET quantity=quantity+1 WHERE order_id=?',
+                'DELETE FROM order_items WHERE order_id=?',
+                "UPDATE order_status_history SET note='changed' WHERE order_id=?",
+                'DELETE FROM order_status_history WHERE order_id=?',
+            ):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(statement,(order_id,))
+            db.rollback()
+            history_count=db.execute(
+                'SELECT COUNT(*) FROM order_status_history WHERE order_id=?',(order_id,),
+            ).fetchone()[0]
+
+        admin=flask_app.test_client()
+        self.login_admin(admin)
+        self.admin_status(admin,order_id,'Hazırlanıyor')
+        with flask_app.app_context():
+            db=get_db()
+            self.assertEqual(db.execute(
+                'SELECT status FROM orders WHERE id=?',(order_id,),
+            ).fetchone()[0],'İptal Edildi')
+            self.assertEqual(db.execute(
+                'SELECT COUNT(*) FROM order_status_history WHERE order_id=?',(order_id,),
+            ).fetchone()[0],history_count)
+
+        listing=customer.get('/bildirimler')
+        self.assertEqual(listing.status_code,200)
+        notification_id=self.database_rows(
+            "SELECT id FROM notifications WHERE user_id=? AND event_type='order_created' ORDER BY id DESC",
+            (customer_id,),
+        )[0]['id']
+        marked=customer.post('/bildirimler/{}'.format(notification_id),data={
+            'csrf_token':self.csrf_token(listing),'action':'read',
+        })
+        self.assertEqual(marked.status_code,302)
+        with flask_app.app_context():
+            self.assertIsNotNone(get_db().execute(
+                'SELECT read_at FROM notifications WHERE id=?',(notification_id,),
+            ).fetchone()['read_at'])
 
     def test_old_order_price_is_unchanged_after_product_price_change(self):
         product_id=self.create_product(stock=2,price=45.67)

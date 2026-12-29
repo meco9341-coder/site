@@ -1,0 +1,30 @@
+{% extends 'admin/base.html' if user.role in ['admin','staff'] else 'base.html' %}
+{% block title %}Bildirimler{% endblock %}
+{% block content %}
+{% set is_admin_user = user.role in ['admin','staff'] %}
+<section class="{% if not is_admin_user %}page{% endif %}">
+  {% if is_admin_user %}<div class="admin-page-heading"><div><p class="admin-eyebrow">HESAP</p><h1>Bildirimler</h1></div></div>
+  {% else %}<div class="page-head"><p class="eyebrow">HESAP</p><h1>Bildirimler</h1></div>{% endif %}
+  {% if notifications|selectattr('read_at','none')|list %}
+  <form method="post" action="{{url_for('mark_all_notifications_read')}}" style="margin-bottom:16px">
+    <button class="btn outline" type="submit">Tümünü okundu işaretle</button>
+  </form>
+  {% endif %}
+  {% for item in notifications %}
+  <article class="{{'admin-panel' if is_admin_user else 'panel'}}" style="margin:14px 0;{% if not item.read_at %}border-left:4px solid #c62828{% endif %}">
+    <p><strong>{{item.title}}</strong> {% if not item.read_at %}<span class="status-badge">Okunmadı</span>{% endif %}</p>
+    <p>{{item.message}}</p>
+    <p><small>
+      {% if item.event_type in ['order_created','order_status_changed','order_cancelled'] %}Sipariş bildirimi
+      {% elif item.event_type in ['repair_created','repair_status_changed','repair_cancelled'] %}Tamir talebi bildirimi
+      {% else %}{{item.event_type}}{% endif %}
+      · {{item.created_at}}
+    </small></p>
+    <form method="post" action="{{url_for('handle_notification',notification_id=item.id)}}" style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn primary" type="submit" name="action" value="open">İlgili kaydı aç</button>
+      {% if not item.read_at %}<button class="btn outline" type="submit" name="action" value="read">Okundu işaretle</button>{% endif %}
+    </form>
+  </article>
+  {% else %}<p class="{{'admin-panel' if is_admin_user else 'panel'}}">Henüz bildiriminiz yok.</p>{% endfor %}
+</section>
+{% endblock %}

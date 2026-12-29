@@ -1,1 +1,32 @@
-{% extends 'base.html' %}{% block content %}<section class="page"><div class="page-head"><p class="eyebrow">SİPARİŞ ALINDI</p><h1>Sipariş Onayı</h1></div><div class="contact-grid"><div class="panel"><h2>{{o.order_no}}</h2><p>Sipariş durumu: <strong>{{o.status}}</strong></p><p>Ödeme durumu: <strong>{{payment_status_label(o.payment_status)}}</strong></p><div class="table-wrap"><table class="table"><thead><tr><th>Ürün</th><th>Kod</th><th>Adet</th><th>Normal fiyat</th><th>İskonto</th><th>Birim fiyat</th><th>Tutar</th></tr></thead><tbody>{% for i in items %}<tr><td>{{i.name}}</td><td>{{i.product_code or '-'}}</td><td>{{i.quantity}}</td><td>{{'%.2f'|format(i.list_unit_price or i.unit_price)}} TL</td><td>%{{'%.2f'|format(i.discount_percent or 0)}}</td><td>{{'%.2f'|format(i.unit_price)}} TL</td><td>{{'%.2f'|format(i.unit_price*i.quantity)}} TL</td></tr>{% endfor %}</tbody></table></div><p>Ara toplam: {{'%.2f'|format(o.subtotal)}} TL</p><p>İndirim: -{{'%.2f'|format(o.discount_total or 0)}} TL</p><h2>Ödenecek toplam: {{'%.2f'|format(o.total)}} TL</h2></div><div class="panel"><h2>Banka Bilgileri</h2><p>{{settings.bank_name or 'Banka bilgileri henüz yönetici tarafından eklenmedi.'}}</p><p><strong>{{settings.iban or 'IBAN bekleniyor'}}</strong></p><p>{{settings.account_name}}</p><button class="btn outline" onclick="navigator.clipboard.writeText('{{settings.iban}}')">IBAN'ı Kopyala</button><button class="btn outline" onclick="navigator.clipboard.writeText('{{o.order_no}}')">Sipariş Kodunu Kopyala</button><a class="btn primary" style="margin-top:12px" target="blank" href="https://wa.me/{{settings.whatsapp}}?text={{('Siparişim: '+o.order_no+' - Toplam: '+(o.total|string)+' TL')|urlencode}}">WhatsApp ile Gönder</a></div></div></section>{% endblock %}
+{% extends 'base.html' %}
+{% block content %}
+<section class="page">
+  <div class="page-head"><p class="eyebrow">SİPARİŞ TAKİBİ</p><h1>Sipariş Onayı</h1></div>
+  <div class="contact-grid">
+    <div class="panel">
+      <h2>{{o.order_no}}</h2>
+      <p>Sipariş durumu: <strong>{{o.status}}</strong></p>
+      <p>Ödeme durumu: <strong>{{payment_status_label(o.payment_status)}}</strong></p>
+      {% if o.status in ['İptal Edildi','İptal'] %}<p><strong>İptal nedeni:</strong> {{o.cancel_reason or 'Eski kayıtta iptal nedeni bulunmuyor.'}}</p>{% endif %}
+      <div class="table-wrap"><table class="table"><thead><tr><th>Ürün</th><th>Kod</th><th>Adet</th><th>Normal fiyat</th><th>İskonto</th><th>Birim fiyat</th><th>Tutar</th></tr></thead><tbody>
+      {% for i in items %}<tr><td>{{i.name}}</td><td>{{i.product_code or '-'}}</td><td>{{i.quantity}}</td><td>{{'%.2f'|format(i.list_unit_price or i.unit_price)}} TL</td><td>%{{'%.2f'|format(i.discount_percent or 0)}}</td><td>{{'%.2f'|format(i.unit_price)}} TL</td><td>{{'%.2f'|format(i.unit_price*i.quantity)}} TL</td></tr>{% endfor %}
+      </tbody></table></div>
+      <p>Ara toplam: {{'%.2f'|format(o.subtotal)}} TL</p><p>İndirim: -{{'%.2f'|format(o.discount_total or 0)}} TL</p><h2>Ödenecek toplam: {{'%.2f'|format(o.total)}} TL</h2>
+    </div>
+    <div class="panel">
+      <h2>Banka Bilgileri</h2><p>{{settings.bank_name or 'Banka bilgileri henüz yönetici tarafından eklenmedi.'}}</p><p><strong>{{settings.iban or 'IBAN bekleniyor'}}</strong></p><p>{{settings.account_name}}</p>
+      <button class="btn outline" onclick="navigator.clipboard.writeText('{{settings.iban}}')">IBAN'ı Kopyala</button><button class="btn outline" onclick="navigator.clipboard.writeText('{{o.order_no}}')">Sipariş Kodunu Kopyala</button>
+      <a class="btn primary" style="margin-top:12px" target="_blank" rel="noopener noreferrer" href="https://wa.me/{{settings.whatsapp}}?text={{('Siparişim: '+o.order_no+' - Toplam: '+(o.total|string)+' TL')|urlencode}}">WhatsApp ile Gönder</a>
+    </div>
+  </div>
+  {% if can_cancel_order %}
+  <section class="panel" style="margin-top:20px"><h2>Siparişi iptal et</h2><p>Sipariş, hazırlanma aşamasına geçmeden iptal edilebilir.</p>
+    <form method="post" action="{{url_for('cancel_customer_order',order_no=o.order_no)}}" class="form">
+      <label>İptal nedeni<textarea name="cancellation_reason" maxlength="1000" required></textarea></label>
+      <button class="btn outline" type="submit">Siparişi iptal et</button>
+    </form>
+  </section>
+  {% endif %}
+  <section class="panel" style="margin-top:20px"><h2>İşlem geçmişi</h2><ol>{% for entry in history %}<li><strong>{{entry.to_status}}</strong> · {{entry.created_at}}{% if entry.note %}<p>{{entry.note}}</p>{% endif %}</li>{% endfor %}</ol></section>
+</section>
+{% endblock %}

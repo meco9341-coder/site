@@ -45,7 +45,7 @@
         <button type="submit" aria-label="Ara">⌕</button>
       </form>
       <div class="admin-top-actions">
-        <a class="admin-notification" href="/admin/siparisler?status=Ödeme%20Bekleniyor" aria-label="Bekleyen siparişler">♢{% if admin_notifications.orders %}<b>{{admin_notifications.orders}}</b>{% endif %}</a>
+        <a class="admin-notification" href="/bildirimler" aria-label="Bildirimler">♢{% if unread_notification_count %}<b>{{unread_notification_count}}</b>{% endif %}</a>
         <div class="admin-profile">
           <span class="admin-avatar">{{user.name[:1]|upper}}</span>
           <span><strong>{{user.name}}</strong><small>{{admin_role_label}}</small></span>
