@@ -1,4 +1,26 @@
 {% extends 'admin/base.html' %}
+{% macro vehicle_chooser(item=None) %}
+<div class="compat-vehicle-selector">
+  <label>Araç markası<select name="compat_vehicle_brand_id" class="compat-vehicle-brand">
+    <option value="">Marka seçin</option>
+    {% for brand in vehicle_brands %}<option value="{{brand.id}}" {% if item and item.vehicle_brand_id==brand.id %}selected{% endif %}>{{brand.name}}</option>{% endfor %}
+  </select></label>
+  <label>Model<select name="compat_vehicle_model_id" class="compat-vehicle-model" data-selected-id="{{item.vehicle_model_id or '' if item else ''}}" disabled>
+    <option value="">Model seçin</option>
+  </select></label>
+  <label>Üretim yılı<select name="compat_vehicle_year" class="compat-vehicle-year" data-selected-year="{{item.catalog_year_selected or '' if item else ''}}" disabled>
+    <option value="">Üretim yılı seçin</option>
+  </select></label>
+  <label>Kasa kodu<select name="compat_vehicle_body_id" class="compat-vehicle-body" data-selected-id="{{item.vehicle_body_id or '' if item else ''}}" disabled>
+    <option value="">Kasa seçin</option>
+    {% if item and item.vehicle_body_id %}<option value="{{item.vehicle_body_id}}" data-brand="{{item.vehicle_brand_name}}" data-model="{{item.vehicle_model_name}}" data-body="{{item.catalog_body_code}}" data-year-from="{{item.catalog_year_selected}}" data-year-to="{{item.catalog_year_to or ''}}" selected>{{item.catalog_body_code}} ({{item.catalog_year_selected}}–{{item.catalog_year_to or 'devam ediyor'}})</option>{% endif %}
+  </select></label>
+  <p class="compat-vehicle-error wide-field" role="status" aria-live="polite"></p>
+  <p class="compat-vehicle-pending wide-field" role="status" aria-live="polite" hidden>
+    Katalogdan seçilen uyumluluk doğrulanmamış olarak kaydedilir ve onaylanana kadar müşterilere gösterilmez.
+  </p>
+</div>
+{% endmacro %}
 {% block content %}
 <p><a href="/admin/urunler">← Ürün yönetimine dön</a></p>
 <h1>{{'Ürün düzenle' if product else 'Yeni ürün'}}</h1>
@@ -29,6 +51,9 @@
     <div id="compatibility-rows">
       {% for item in compatibility %}
       <div class="compatibility-row">
+        <input type="hidden" name="compat_id" value="{{item.id}}">
+        {% if item.verification_status=='unverified' %}<p class="compat-vehicle-pending wide-field">Doğrulanmamış kayıt · onaylanana kadar müşterilere gösterilmez.</p>{% endif %}
+        {{vehicle_chooser(item)}}
         <input name="compat_brand" placeholder="Araç markası" value="{{item.vehicle_brand}}">
         <input name="compat_model" placeholder="Model" value="{{item.vehicle_model}}">
         <input name="compat_body" placeholder="Kasa kodu" value="{{item.body_code or ''}}">
@@ -41,6 +66,7 @@
       </div>
       {% else %}
       <div class="compatibility-row">
+        {{vehicle_chooser()}}
         <input name="compat_brand" placeholder="Araç markası"><input name="compat_model" placeholder="Model">
         <input name="compat_body" placeholder="Kasa kodu"><input name="compat_year_from" type="number" min="1900" max="2200" placeholder="Yıl başlangıcı">
         <input name="compat_year_to" type="number" min="1900" max="2200" placeholder="Yıl bitişi">
@@ -81,6 +107,8 @@
 
 <template id="compatibility-template">
   <div class="compatibility-row">
+    <input type="hidden" name="compat_id" value="">
+    {{vehicle_chooser()}}
     <input name="compat_brand" placeholder="Araç markası"><input name="compat_model" placeholder="Model">
     <input name="compat_body" placeholder="Kasa kodu"><input name="compat_year_from" type="number" min="1900" max="2200" placeholder="Yıl başlangıcı">
     <input name="compat_year_to" type="number" min="1900" max="2200" placeholder="Yıl bitişi">
@@ -91,6 +119,117 @@
 <script>
 const compatibilityRows=document.getElementById('compatibility-rows');
 document.getElementById('add-compatibility').addEventListener('click',()=>compatibilityRows.appendChild(document.getElementById('compatibility-template').content.cloneNode(true)));
-compatibilityRows.addEventListener('click',event=>{if(event.target.closest('.remove-compatibility')){const rows=compatibilityRows.querySelectorAll('.compatibility-row');if(rows.length>1)event.target.closest('.compatibility-row').remove();else event.target.closest('.compatibility-row').querySelectorAll('input').forEach(input=>input.value='')}});
+const clearCompatibilityFields=row=>row.querySelectorAll('input:not([type="hidden"])[name^="compat_"]').forEach(input=>input.value='');
+const setCatalogFields=row=>{
+  const select=row.querySelector('.compat-vehicle-body');
+  const option=select.selectedOptions[0];
+  const pending=row.querySelector('.compat-vehicle-pending');
+  if(!select.value){clearCompatibilityFields(row);pending.hidden=true;return}
+  pending.hidden=false;
+  const values={
+    compat_brand:option.dataset.brand,
+    compat_model:option.dataset.model,
+    compat_body:option.dataset.body,
+    compat_year_from:option.dataset.yearFrom,
+    compat_year_to:option.dataset.yearTo
+  };
+  Object.entries(values).forEach(([name,value])=>{
+    const input=row.querySelector(`[name="${name}"]`);
+    if(input)input.value=value||'';
+  });
+};
+const loadCatalogJson=async url=>{
+  const response=await fetch(url,{headers:{Accept:'application/json'},credentials:'same-origin'});
+  if(!response.ok)throw new Error('Araç kataloğu yüklenemedi (HTTP '+response.status+').');
+  return response.json();
+};
+const setupVehicleRow=async row=>{
+  const brand=row.querySelector('.compat-vehicle-brand');
+  const model=row.querySelector('.compat-vehicle-model');
+  const year=row.querySelector('.compat-vehicle-year');
+  const body=row.querySelector('.compat-vehicle-body');
+  const error=row.querySelector('.compat-vehicle-error');
+  const pending=row.querySelector('.compat-vehicle-pending');
+  const resetBody=()=>{body.value='';clearCompatibilityFields(row)};
+  const loadModels=async selectedId=>{
+    model.replaceChildren(new Option('Model seçin',''));
+    model.disabled=true;
+    if(!brand.value)return;
+    const result=await loadCatalogJson(`/admin/araclar/api/marka/${brand.value}/modeller`);
+    result.models.forEach(entry=>model.add(new Option(entry.name,String(entry.id))));
+    model.disabled=!result.models.length;
+    if(selectedId&&result.models.some(entry=>String(entry.id)===String(selectedId)))model.value=String(selectedId);
+  };
+  const loadYears=async selectedYear=>{
+    year.replaceChildren(new Option('Üretim yılı seçin',''));
+    year.disabled=true;
+    if(!model.value)return;
+    const result=await loadCatalogJson(`/admin/araclar/api/model/${model.value}/donemler`);
+    const years=new Set();
+    result.periods.forEach(period=>{
+      const start=Number(period.year_from);
+      const end=Number(period.year_to)||new Date().getFullYear();
+      for(let value=start;value<=end;value++)years.add(value);
+    });
+    Array.from(years).sort((a,b)=>a-b).forEach(value=>year.add(new Option(String(value),String(value))));
+    if(selectedYear&&years.has(Number(selectedYear)))year.value=String(selectedYear);
+    year.disabled=!years.size;
+  };
+  const loadBodies=async selectedId=>{
+    body.replaceChildren(new Option('Kasa seçin',''));
+    body.disabled=true;
+    if(!model.value||!year.value)return;
+    const result=await loadCatalogJson(
+      `/admin/araclar/api/model/${model.value}/kasalar?year=${encodeURIComponent(year.value)}`
+    );
+    result.bodies.forEach(entry=>{
+      const option=new Option(
+        `${entry.body_code} (${entry.year_from}–${entry.year_to||'devam ediyor'})`,
+        String(entry.id)
+      );
+      Object.assign(option.dataset,{
+        brand:entry.vehicle_brand,model:entry.vehicle_model,body:entry.body_code,
+        yearFrom:String(entry.year_from),yearTo:entry.year_to||''
+      });
+      body.add(option);
+    });
+    body.disabled=!result.bodies.length;
+    if(selectedId&&result.bodies.some(entry=>String(entry.id)===String(selectedId)))body.value=String(selectedId);
+  };
+  brand.addEventListener('change',async()=>{
+    model.value='';year.value='';resetBody();error.textContent='';
+    try{await loadModels('')}catch(failure){error.textContent=failure.message}
+  });
+  model.addEventListener('change',async()=>{
+    year.value='';resetBody();error.textContent='';
+    try{await loadYears('')}catch(failure){error.textContent=failure.message}
+  });
+  year.addEventListener('change',async()=>{
+    resetBody();error.textContent='';
+    try{await loadBodies('')}catch(failure){error.textContent=failure.message}
+  });
+  body.addEventListener('change',()=>setCatalogFields(row));
+  if(brand.value){
+    try{
+      await loadModels(model.dataset.selectedId);
+      await loadYears(year.dataset.selectedYear);
+      await loadBodies(body.dataset.selectedId);
+      if(body.value)pending.hidden=false;
+    }catch(failure){error.textContent=failure.message}
+  }
+};
+compatibilityRows.querySelectorAll('.compatibility-row').forEach(row=>setupVehicleRow(row));
+document.getElementById('add-compatibility').addEventListener('click',()=>{
+  const row=document.getElementById('compatibility-template').content.cloneNode(true);
+  compatibilityRows.appendChild(row);
+  setupVehicleRow(compatibilityRows.lastElementChild);
+});
+compatibilityRows.addEventListener('click',event=>{
+  if(!event.target.closest('.remove-compatibility'))return;
+  const rows=compatibilityRows.querySelectorAll('.compatibility-row');
+  const row=event.target.closest('.compatibility-row');
+  if(rows.length>1)row.remove();
+  else row.querySelectorAll('input,select').forEach(input=>input.value='');
+});
 </script>
 {% endblock %}

@@ -1,0 +1,98 @@
+{% extends 'admin/base.html' %}
+{% block title %}Araç Kataloğu{% endblock %}
+{% block content %}
+<div class="admin-page-heading">
+  <div><p class="admin-eyebrow">ARAÇ VERİSİ</p><h1>Araç kataloğu</h1><p>Marka, model ve bağımsız üretim dönemi kayıtlarını yönetin. Aynı model ve yılda farklı kasa kodları ayrı kaydedilebilir.</p></div>
+</div>
+<div class="vehicle-catalog-forms">
+  <section class="panel">
+    <h2>Marka ekle</h2>
+    <form class="form" method="post">
+      <input type="hidden" name="action" value="add_brand">
+      <label>Orijinal marka adı<input name="name" maxlength="100" required></label>
+      <button class="btn primary">Marka ekle</button>
+    </form>
+  </section>
+  <section class="panel">
+    <h2>Model ekle</h2>
+    <form class="form" method="post">
+      <input type="hidden" name="action" value="add_model">
+      <label>Marka<select name="brand_id" required><option value="">Marka seçin</option>{% for brand in brands %}<option value="{{brand.id}}">{{brand.name}}</option>{% endfor %}</select></label>
+      <label>Model adı<input name="name" maxlength="100" required></label>
+      <button class="btn primary">Model ekle</button>
+    </form>
+  </section>
+  <section class="panel">
+    <h2>Kasa ve üretim dönemi ekle</h2>
+    <form class="form" method="post">
+      <input type="hidden" name="action" value="add_body">
+      <label>Marka<select class="vehicle-brand-filter" data-model-target="new-body-model"><option value="">Marka seçin</option>{% for brand in brands %}<option value="{{brand.id}}">{{brand.name}}</option>{% endfor %}</select></label>
+      <label>Model<select id="new-body-model" name="model_id" required><option value="">Önce marka seçin</option>{% for model in models %}<option value="{{model.id}}" data-brand-id="{{model.brand_id}}">{{model.name}}</option>{% endfor %}</select></label>
+      <label>Kasa kodu<input name="body_code" maxlength="100" required></label>
+      <div class="vehicle-years">
+        <label>Üretim başlangıç yılı<input name="production_year_from" type="number" min="1900" max="2200" required></label>
+        <label>Üretim bitiş yılı<input name="production_year_to" type="number" min="1900" max="2200" placeholder="Devam ediyorsa boş bırakın"></label>
+      </div>
+      <button class="btn primary">Kasa dönemini ekle</button>
+    </form>
+  </section>
+</div>
+
+<section class="panel vehicle-catalog-section">
+  <div class="admin-section-heading"><h2>Markalar</h2><span>{{brands|length}} kayıt</span></div>
+  {% if brands %}
+  <div class="admin-table-wrap"><table class="admin-table vehicle-admin-table">
+    <thead><tr><th>Marka</th><th>Modeller</th><th>İşlemler</th></tr></thead>
+    <tbody>{% for brand in brands %}<tr>
+      <td><form class="vehicle-inline-form" method="post"><input type="hidden" name="action" value="update_brand"><input type="hidden" name="brand_id" value="{{brand.id}}"><input name="name" value="{{brand.name}}" maxlength="100" required><button class="btn outline">Kaydet</button></form></td>
+      <td>{{brand.model_count}}</td>
+      <td><form method="post" onsubmit="return confirm('Bu markayı silmek istiyor musunuz?');"><input type="hidden" name="action" value="delete_brand"><input type="hidden" name="brand_id" value="{{brand.id}}"><button class="btn ghost">Sil</button></form></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p>Henüz araç markası eklenmemiş.</p>{% endif %}
+</section>
+
+<section class="panel vehicle-catalog-section">
+  <div class="admin-section-heading"><h2>Modeller</h2><span>{{models|length}} kayıt</span></div>
+  {% if models %}
+  <div class="admin-table-wrap"><table class="admin-table vehicle-admin-table">
+    <thead><tr><th>Marka / model</th><th>Kasalar</th><th>İşlemler</th></tr></thead>
+    <tbody>{% for model in models %}<tr>
+      <td><form class="vehicle-inline-form" method="post"><input type="hidden" name="action" value="update_model"><input type="hidden" name="model_id" value="{{model.id}}"><select name="brand_id" required>{% for brand in brands %}<option value="{{brand.id}}" {% if model.brand_id==brand.id %}selected{% endif %}>{{brand.name}}</option>{% endfor %}</select><input name="name" value="{{model.name}}" maxlength="100" required><button class="btn outline">Kaydet</button></form></td>
+      <td>{{model.body_count}}</td>
+      <td><form method="post" onsubmit="return confirm('Bu modeli silmek istiyor musunuz?');"><input type="hidden" name="action" value="delete_model"><input type="hidden" name="model_id" value="{{model.id}}"><button class="btn ghost">Sil</button></form></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p>Henüz araç modeli eklenmemiş.</p>{% endif %}
+</section>
+
+<section class="panel vehicle-catalog-section">
+  <div class="admin-section-heading"><h2>Kasa kodları ve üretim dönemleri</h2><span>{{bodies|length}} kayıt</span></div>
+  {% if bodies %}
+  <div class="admin-table-wrap"><table class="admin-table vehicle-admin-table">
+    <thead><tr><th>Araç / kasa</th><th>Üretim yılları</th><th>İşlemler</th></tr></thead>
+    <tbody>{% for body in bodies %}<tr>
+      <td><form class="vehicle-inline-form" method="post"><input type="hidden" name="action" value="update_body"><input type="hidden" name="body_id" value="{{body.id}}"><input type="hidden" name="production_year_from" value="{{body.production_year_from}}"><input type="hidden" name="production_year_to" value="{{body.production_year_to or ''}}"><select name="model_id" required>{% for model in models %}<option value="{{model.id}}" {% if body.model_id==model.id %}selected{% endif %}>{{model.brand_name}} · {{model.name}}</option>{% endfor %}</select><input name="body_code" value="{{body.body_code}}" maxlength="100" required><button class="btn outline">Kaydet</button></form></td>
+      <td><form class="vehicle-inline-form" method="post"><input type="hidden" name="action" value="update_body"><input type="hidden" name="body_id" value="{{body.id}}"><input type="hidden" name="model_id" value="{{body.model_id}}"><input type="hidden" name="body_code" value="{{body.body_code}}"><input name="production_year_from" type="number" min="1900" max="2200" value="{{body.production_year_from}}" required><span>–</span><input name="production_year_to" type="number" min="1900" max="2200" value="{{body.production_year_to or ''}}" placeholder="Devam ediyor"><button class="btn outline">Yılları kaydet</button></form></td>
+      <td><form method="post" onsubmit="return confirm('Bu kasa kaydını silmek istiyor musunuz?');"><input type="hidden" name="action" value="delete_body"><input type="hidden" name="body_id" value="{{body.id}}"><button class="btn ghost">Sil</button></form></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p>Henüz kasa ve üretim dönemi eklenmemiş.</p>{% endif %}
+</section>
+<script>
+document.querySelectorAll('.vehicle-brand-filter').forEach(brandSelect=>{
+  const modelSelect=document.getElementById(brandSelect.dataset.modelTarget);
+  const filterModels=()=>{
+    const brandId=brandSelect.value;
+    modelSelect.value='';
+    Array.from(modelSelect.options).forEach(option=>{
+      if(!option.value)return;
+      option.hidden=Boolean(brandId&&option.dataset.brandId!==brandId);
+    });
+    modelSelect.options[0].textContent=brandId?'Model seçin':'Önce marka seçin';
+  };
+  brandSelect.addEventListener('change',filterModels);
+  filterModels();
+});
+</script>
+{% endblock %}

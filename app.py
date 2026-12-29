@@ -1,4 +1,4 @@
-import os, re, sqlite3, secrets, uuid, time, threading, struct, zlib, csv, io, json, zipfile, posixpath, hashlib
+import os, re, sqlite3, secrets, uuid, time, threading, struct, zlib, csv, io, json, zipfile, posixpath, hashlib, unicodedata
 import xml.etree.ElementTree as ET
 from functools import wraps
 from datetime import datetime, timedelta
@@ -214,6 +214,7 @@ def init_db():
     migrate_product_catalog(db)
     migrate_admin_console(db)
     migrate_site_settings(db)
+    migrate_vehicle_catalog(db)
 
 def migrate_order_inventory(db):
     if db.execute('PRAGMA user_version').fetchone()[0] >= 2:
@@ -575,6 +576,80 @@ def migrate_site_settings(db):
         db.rollback()
         raise
 
+def migrate_vehicle_catalog(db):
+    if db.execute('PRAGMA user_version').fetchone()[0] >= 6:
+        return
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        db.execute('''
+            CREATE TABLE IF NOT EXISTS vehicle_brands (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                name_key TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+        db.execute('''
+            CREATE TABLE IF NOT EXISTS vehicle_models (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                brand_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                name_key TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(brand_id,name_key),
+                FOREIGN KEY(brand_id) REFERENCES vehicle_brands(id) ON DELETE RESTRICT
+            )
+        ''')
+        db.execute('''
+            CREATE TABLE IF NOT EXISTS vehicle_bodies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                model_id INTEGER NOT NULL,
+                body_code TEXT NOT NULL,
+                body_code_key TEXT NOT NULL,
+                production_year_from INTEGER NOT NULL
+                    CHECK(production_year_from BETWEEN 1900 AND 2200),
+                production_year_to INTEGER
+                    CHECK(production_year_to IS NULL OR production_year_to BETWEEN 1900 AND 2200),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(model_id,body_code_key,production_year_from),
+                CHECK(production_year_to IS NULL OR production_year_to>=production_year_from),
+                FOREIGN KEY(model_id) REFERENCES vehicle_models(id) ON DELETE RESTRICT
+            )
+        ''')
+        compatibility_columns = {
+            row['name'] for row in db.execute('PRAGMA table_info(product_compatibility)')
+        }
+        if 'vehicle_body_id' not in compatibility_columns:
+            db.execute(
+                'ALTER TABLE product_compatibility ADD COLUMN vehicle_body_id '
+                'INTEGER REFERENCES vehicle_bodies(id) ON DELETE RESTRICT'
+            )
+        if 'verification_status' not in compatibility_columns:
+            db.execute(
+                "ALTER TABLE product_compatibility ADD COLUMN verification_status "
+                "TEXT NOT NULL DEFAULT 'verified'"
+            )
+        db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_vehicle_models_brand_name '
+            'ON vehicle_models(brand_id,name)'
+        )
+        db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_vehicle_bodies_model_year '
+            'ON vehicle_bodies(model_id,production_year_from,production_year_to)'
+        )
+        db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_product_compatibility_vehicle_body '
+            'ON product_compatibility(vehicle_body_id)'
+        )
+        db.execute('PRAGMA user_version = 6')
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
 def validate_production_admin():
     if not IS_PRODUCTION:
         return
@@ -690,7 +765,7 @@ def admin_permission_for_path(path):
         return 'orders'
     if path.startswith('/admin/stok-hareketleri'):
         return 'stock'
-    if path.startswith('/admin/urun') or path.startswith('/admin/kategoriler'):
+    if path.startswith('/admin/urun') or path.startswith('/admin/kategoriler') or path.startswith('/admin/arac'):
         return 'products'
     return 'dashboard'
 
@@ -1049,7 +1124,7 @@ def catalog():
             abort(400)
         where.append('p.is_new=1')
     if car_brand or car_model or body_code:
-        compatibility_where=['pc.product_id=p.id']
+        compatibility_where=['pc.product_id=p.id',"pc.verification_status='verified'"]
         if car_brand:
             compatibility_where.append('pc.vehicle_brand=?')
             params.append(car_brand)
@@ -1111,19 +1186,22 @@ def catalog():
     ).fetchall()
     vehicle_brands=db.execute(
         'SELECT DISTINCT pc.vehicle_brand FROM product_compatibility pc '
-        'JOIN products p ON p.id=pc.product_id WHERE p.active=1 ORDER BY pc.vehicle_brand'
+        "JOIN products p ON p.id=pc.product_id WHERE p.active=1 AND pc.verification_status='verified' "
+        'ORDER BY pc.vehicle_brand'
     ).fetchall()
     vehicle_models=[]
     vehicle_bodies=[]
     if car_brand:
         vehicle_models=db.execute(
             'SELECT DISTINCT pc.vehicle_model FROM product_compatibility pc JOIN products p ON p.id=pc.product_id '
-            'WHERE p.active=1 AND pc.vehicle_brand=? ORDER BY pc.vehicle_model',(car_brand,)
+            "WHERE p.active=1 AND pc.verification_status='verified' AND pc.vehicle_brand=? "
+            'ORDER BY pc.vehicle_model',(car_brand,)
         ).fetchall()
         if car_model:
             vehicle_bodies=db.execute(
                 'SELECT DISTINCT pc.body_code FROM product_compatibility pc JOIN products p ON p.id=pc.product_id '
-                'WHERE p.active=1 AND pc.vehicle_brand=? AND pc.vehicle_model=? AND pc.body_code IS NOT NULL '
+                "WHERE p.active=1 AND pc.verification_status='verified' AND pc.vehicle_brand=? "
+                'AND pc.vehicle_model=? AND pc.body_code IS NOT NULL '
                 'ORDER BY pc.body_code',(car_brand,car_model)
             ).fetchall()
     return render_template(
@@ -1150,6 +1228,7 @@ def product_detail(product_id):
         gallery=[{'id':None,'image_path':product['image'],'is_primary':1,'sort_order':0}]
     compatibility=db.execute(
         'SELECT * FROM product_compatibility WHERE product_id=? '
+        "AND verification_status='verified' "
         'ORDER BY vehicle_brand,vehicle_model,year_from,body_code',(product_id,)
     ).fetchall()
     return render_template(
@@ -1666,8 +1745,9 @@ def product_form_data():
     }
     return fields
 
-def product_compatibility_form_data():
+def product_compatibility_form_data(product_id=None):
     columns={
+        'compat_id':request.form.getlist('compat_id'),
         'vehicle_brand':request.form.getlist('compat_brand'),
         'vehicle_model':request.form.getlist('compat_model'),
         'body_code':request.form.getlist('compat_body'),
@@ -1676,15 +1756,79 @@ def product_compatibility_form_data():
         'headlight_type':request.form.getlist('compat_headlight'),
         'bulb_type':request.form.getlist('compat_bulb'),
         'socket_type':request.form.getlist('compat_socket'),
+        'vehicle_body_id':request.form.getlist('compat_vehicle_body_id'),
+        'vehicle_brand_id':request.form.getlist('compat_vehicle_brand_id'),
+        'vehicle_model_id':request.form.getlist('compat_vehicle_model_id'),
+        'vehicle_year':request.form.getlist('compat_vehicle_year'),
     }
     row_count=max([len(values) for values in columns.values()] or [0])
     if row_count>100:
         abort(400)
     compatibility=[]
+    seen_compatibility_ids=set()
     for index in range(row_count):
         row={key:(values[index].strip() if index<len(values) else '') for key,values in columns.items()}
         if not any(row.values()):
             continue
+        existing_compatibility=None
+        if row['compat_id']:
+            try:
+                compatibility_id=int(row['compat_id'])
+            except ValueError:
+                abort(400)
+            if product_id is None or compatibility_id in seen_compatibility_ids:
+                abort(400)
+            seen_compatibility_ids.add(compatibility_id)
+            existing_compatibility=get_db().execute(
+                'SELECT verification_status FROM product_compatibility WHERE id=? AND product_id=?',
+                (compatibility_id,product_id),
+            ).fetchone()
+            if not existing_compatibility:
+                abort(400)
+        vehicle_body_id=None
+        catalog_selections=[
+            row['vehicle_brand_id'],row['vehicle_model_id'],row['vehicle_year'],
+        ]
+        if row['vehicle_body_id']:
+            try:
+                vehicle_body_id=int(row['vehicle_body_id'])
+            except ValueError:
+                abort(400)
+            catalog_body=get_db().execute(
+                'SELECT vb.body_code,vb.production_year_from,vb.production_year_to,vm.name vehicle_model,'
+                'vm.id vehicle_model_id,vbr.name vehicle_brand,vbr.id vehicle_brand_id FROM vehicle_bodies vb '
+                'JOIN vehicle_models vm ON vm.id=vb.model_id '
+                'JOIN vehicle_brands vbr ON vbr.id=vm.brand_id WHERE vb.id=?',
+                (vehicle_body_id,),
+            ).fetchone()
+            if not catalog_body:
+                abort(400)
+            for key,expected in (
+                ('vehicle_brand_id',catalog_body['vehicle_brand_id']),
+                ('vehicle_model_id',catalog_body['vehicle_model_id']),
+            ):
+                if row[key]:
+                    try:
+                        if int(row[key])!=expected:
+                            abort(400)
+                    except ValueError:
+                        abort(400)
+            if row['vehicle_year']:
+                try:
+                    selected_year=int(row['vehicle_year'])
+                except ValueError:
+                    abort(400)
+                if not catalog_body['production_year_from']<=selected_year<=(
+                    catalog_body['production_year_to'] or datetime.now().year
+                ):
+                    abort(400)
+            row['vehicle_brand']=catalog_body['vehicle_brand']
+            row['vehicle_model']=catalog_body['vehicle_model']
+            row['body_code']=catalog_body['body_code']
+            row['year_from']=str(catalog_body['production_year_from'])
+            row['year_to']=str(catalog_body['production_year_to'] or '')
+        elif any(catalog_selections):
+            abort(400)
         if not row['vehicle_brand'] or not row['vehicle_model']:
             abort(400)
         years={}
@@ -1704,7 +1848,10 @@ def product_compatibility_form_data():
         compatibility.append((
             row['vehicle_brand'][:100],row['vehicle_model'][:100],row['body_code'][:100] or None,
             years['year_from'],years['year_to'],row['headlight_type'][:100] or None,
-            row['bulb_type'][:100] or None,row['socket_type'][:100] or None,
+            row['bulb_type'][:100] or None,row['socket_type'][:100] or None,vehicle_body_id,
+            existing_compatibility['verification_status'] if existing_compatibility else (
+                'unverified' if vehicle_body_id else 'verified'
+            ),
         ))
     return compatibility
 
@@ -1776,8 +1923,8 @@ def remove_product_image_file(filename):
 
 def add_product_compatibility(db,product_id,compatibility):
     db.executemany(
-        'INSERT INTO product_compatibility(product_id,vehicle_brand,vehicle_model,body_code,year_from,year_to,headlight_type,bulb_type,socket_type) '
-        'VALUES (?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO product_compatibility(product_id,vehicle_brand,vehicle_model,body_code,year_from,year_to,headlight_type,bulb_type,socket_type,vehicle_body_id,verification_status) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
         [(product_id,)+row for row in compatibility],
     )
 
@@ -1833,6 +1980,7 @@ def render_product_form(product=None,compatibility=None,images=None):
         'admin/product_form.html',product=product,categories=db.execute(
             'SELECT * FROM categories ORDER BY sort_order,name'
         ).fetchall(),compatibility=compatibility or [],images=images or [],
+        vehicle_brands=db.execute('SELECT id,name FROM vehicle_brands ORDER BY name').fetchall(),
     )
 
 @app.route('/admin/urun/yeni')
@@ -1906,7 +2054,14 @@ def edit_product(product_id):
         abort(404)
     if request.method=='GET':
         compatibility=db.execute(
-            'SELECT * FROM product_compatibility WHERE product_id=? ORDER BY id',(product_id,)
+            'SELECT pc.*,vm.brand_id vehicle_brand_id,vb.model_id vehicle_model_id,'
+            'vb.body_code catalog_body_code,vb.production_year_to catalog_year_to,'
+            'vm.name vehicle_model_name,vbr.name vehicle_brand_name,'
+            'vb.production_year_from catalog_year_selected '
+            'FROM product_compatibility pc LEFT JOIN vehicle_bodies vb ON vb.id=pc.vehicle_body_id '
+            'LEFT JOIN vehicle_models vm ON vm.id=vb.model_id '
+            'LEFT JOIN vehicle_brands vbr ON vbr.id=vm.brand_id '
+            'WHERE pc.product_id=? ORDER BY pc.id',(product_id,)
         ).fetchall()
         images=db.execute(
             'SELECT * FROM product_images WHERE product_id=? ORDER BY sort_order,id',(product_id,)
@@ -1916,7 +2071,7 @@ def edit_product(product_id):
         return render_product_form(product,compatibility,images)
 
     fields=product_form_data()
-    compatibility=product_compatibility_form_data()
+    compatibility=product_compatibility_form_data(product_id)
     uploads=save_product_uploads()
     if uploads is None:
         flash('Yalnızca geçerli, 5 MB altı PNG, JPEG veya WebP görselleri yükleyebilirsiniz.','error')
@@ -2807,8 +2962,8 @@ def duplicate_product(product_id):
                     (new_id,new_path,row['sort_order'],row['is_primary']),
                 )
         db.execute(
-            'INSERT INTO product_compatibility(product_id,vehicle_brand,vehicle_model,body_code,year_from,year_to,headlight_type,bulb_type,socket_type) '
-            'SELECT ?,vehicle_brand,vehicle_model,body_code,year_from,year_to,headlight_type,bulb_type,socket_type '
+            'INSERT INTO product_compatibility(product_id,vehicle_brand,vehicle_model,body_code,year_from,year_to,headlight_type,bulb_type,socket_type,vehicle_body_id,verification_status) '
+            'SELECT ?,vehicle_brand,vehicle_model,body_code,year_from,year_to,headlight_type,bulb_type,socket_type,vehicle_body_id,verification_status '
             'FROM product_compatibility WHERE product_id=?',
             (new_id,product_id),
         )
@@ -2828,6 +2983,314 @@ def duplicate_product(product_id):
         raise
     flash('Ürün pasif kopya olarak oluşturuldu. SKU ve stok bilgilerini düzenleyip satışa açabilirsiniz.','success')
     return redirect(url_for('edit_product',product_id=new_id))
+
+def vehicle_catalog_name(field,max_length=100):
+    value=request.form.get(field,'').strip()
+    if not value or len(value)>max_length:
+        abort(400)
+    return value
+
+def vehicle_catalog_key(value):
+    return unicodedata.normalize('NFKC',value).casefold()
+
+def vehicle_catalog_id(field):
+    try:
+        value=int(request.form.get(field,''))
+    except ValueError:
+        abort(400)
+    if value<1:
+        abort(400)
+    return value
+
+def vehicle_catalog_period():
+    try:
+        year_from=int(request.form.get('production_year_from',''))
+        year_to_value=request.form.get('production_year_to','').strip()
+        year_to=int(year_to_value) if year_to_value else None
+    except ValueError:
+        abort(400)
+    if not 1900<=year_from<=2200 or (
+        year_to is not None and (not 1900<=year_to<=2200 or year_to<year_from)
+    ):
+        abort(400)
+    return year_from,year_to
+
+def vehicle_body_period_conflict(db,model_id,body_code_key,year_from,year_to,exclude_id=None):
+    sql=(
+        'SELECT id FROM vehicle_bodies WHERE model_id=? AND body_code_key=? '
+        'AND production_year_from<=? AND COALESCE(production_year_to,2200)>=?'
+    )
+    params=[model_id,body_code_key,year_to or 2200,year_from]
+    if exclude_id is not None:
+        sql+=' AND id<>?'
+        params.append(exclude_id)
+    return db.execute(sql,params).fetchone() is not None
+
+def sync_vehicle_compatibility_snapshots(db,body_ids):
+    for body_id in body_ids:
+        db.execute(
+            'UPDATE product_compatibility SET '
+            'vehicle_brand=(SELECT vbr.name FROM vehicle_bodies vb JOIN vehicle_models vm ON vm.id=vb.model_id '
+            'JOIN vehicle_brands vbr ON vbr.id=vm.brand_id WHERE vb.id=?),'
+            'vehicle_model=(SELECT vm.name FROM vehicle_bodies vb JOIN vehicle_models vm ON vm.id=vb.model_id WHERE vb.id=?),'
+            'body_code=(SELECT body_code FROM vehicle_bodies WHERE id=?),'
+            'year_from=(SELECT production_year_from FROM vehicle_bodies WHERE id=?),'
+            'year_to=(SELECT production_year_to FROM vehicle_bodies WHERE id=?) '
+            'WHERE vehicle_body_id=?',
+            (body_id,body_id,body_id,body_id,body_id,body_id),
+        )
+
+@app.route('/admin/araclar',methods=['GET','POST'])
+@admin_required
+def admin_vehicles():
+    db=get_db()
+    if request.method=='POST':
+        action=request.form.get('action','')
+        if action not in {
+            'add_brand','update_brand','delete_brand',
+            'add_model','update_model','delete_model',
+            'add_body','update_body','delete_body',
+        }:
+            abort(400)
+        success_message='Araç kataloğu kaydedildi.'
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            if action=='add_brand':
+                name=vehicle_catalog_name('name')
+                cursor=db.execute(
+                    'INSERT INTO vehicle_brands(name,name_key) VALUES (?,?)',
+                    (name,vehicle_catalog_key(name)),
+                )
+                record_admin_audit(db,'vehicle_brand_created','vehicle_brand',cursor.lastrowid,None,{'name':name})
+                success_message='Araç markası eklendi.'
+            elif action=='update_brand':
+                brand_id=vehicle_catalog_id('brand_id')
+                old=db.execute('SELECT * FROM vehicle_brands WHERE id=?',(brand_id,)).fetchone()
+                if not old:
+                    abort(404)
+                name=vehicle_catalog_name('name')
+                db.execute(
+                    'UPDATE vehicle_brands SET name=?,name_key=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',
+                    (name,vehicle_catalog_key(name),brand_id),
+                )
+                body_ids=[row['id'] for row in db.execute(
+                    'SELECT vb.id FROM vehicle_bodies vb JOIN vehicle_models vm ON vm.id=vb.model_id '
+                    'WHERE vm.brand_id=?',(brand_id,)
+                )]
+                sync_vehicle_compatibility_snapshots(db,body_ids)
+                record_admin_audit(db,'vehicle_brand_updated','vehicle_brand',brand_id,dict(old),{'name':name})
+                success_message='Araç markası güncellendi.'
+            elif action=='delete_brand':
+                brand_id=vehicle_catalog_id('brand_id')
+                old=db.execute('SELECT * FROM vehicle_brands WHERE id=?',(brand_id,)).fetchone()
+                if not old:
+                    abort(404)
+                if db.execute('SELECT 1 FROM vehicle_models WHERE brand_id=? LIMIT 1',(brand_id,)).fetchone():
+                    db.rollback()
+                    flash('Bu markaya bağlı modeller var; önce modelleri güvenli biçimde kaldırın.','error')
+                    return redirect(url_for('admin_vehicles'))
+                db.execute('DELETE FROM vehicle_brands WHERE id=?',(brand_id,))
+                record_admin_audit(db,'vehicle_brand_deleted','vehicle_brand',brand_id,dict(old),None)
+                success_message='Araç markası silindi.'
+            elif action=='add_model':
+                brand_id=vehicle_catalog_id('brand_id')
+                brand=db.execute('SELECT id FROM vehicle_brands WHERE id=?',(brand_id,)).fetchone()
+                if not brand:
+                    abort(400)
+                name=vehicle_catalog_name('name')
+                cursor=db.execute(
+                    'INSERT INTO vehicle_models(brand_id,name,name_key) VALUES (?,?,?)',
+                    (brand_id,name,vehicle_catalog_key(name)),
+                )
+                record_admin_audit(
+                    db,'vehicle_model_created','vehicle_model',cursor.lastrowid,None,
+                    {'brand_id':brand_id,'name':name},
+                )
+                success_message='Araç modeli eklendi.'
+            elif action=='update_model':
+                model_id=vehicle_catalog_id('model_id')
+                old=db.execute(
+                    'SELECT vm.*,vbr.name brand_name FROM vehicle_models vm '
+                    'JOIN vehicle_brands vbr ON vbr.id=vm.brand_id WHERE vm.id=?',(model_id,)
+                ).fetchone()
+                if not old:
+                    abort(404)
+                brand_id=vehicle_catalog_id('brand_id')
+                brand=db.execute('SELECT id FROM vehicle_brands WHERE id=?',(brand_id,)).fetchone()
+                if not brand:
+                    abort(400)
+                name=vehicle_catalog_name('name')
+                db.execute(
+                    'UPDATE vehicle_models SET brand_id=?,name=?,name_key=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',
+                    (brand_id,name,vehicle_catalog_key(name),model_id),
+                )
+                body_ids=[row['id'] for row in db.execute(
+                    'SELECT id FROM vehicle_bodies WHERE model_id=?',(model_id,)
+                )]
+                sync_vehicle_compatibility_snapshots(db,body_ids)
+                record_admin_audit(
+                    db,'vehicle_model_updated','vehicle_model',model_id,dict(old),
+                    {'brand_id':brand_id,'name':name},
+                )
+                success_message='Araç modeli güncellendi.'
+            elif action=='delete_model':
+                model_id=vehicle_catalog_id('model_id')
+                old=db.execute('SELECT * FROM vehicle_models WHERE id=?',(model_id,)).fetchone()
+                if not old:
+                    abort(404)
+                if db.execute('SELECT 1 FROM vehicle_bodies WHERE model_id=? LIMIT 1',(model_id,)).fetchone():
+                    db.rollback()
+                    flash('Bu modele bağlı kasa kayıtları var; önce kasaları güvenli biçimde kaldırın.','error')
+                    return redirect(url_for('admin_vehicles'))
+                db.execute('DELETE FROM vehicle_models WHERE id=?',(model_id,))
+                record_admin_audit(db,'vehicle_model_deleted','vehicle_model',model_id,dict(old),None)
+                success_message='Araç modeli silindi.'
+            elif action=='add_body':
+                model_id=vehicle_catalog_id('model_id')
+                model=db.execute('SELECT id FROM vehicle_models WHERE id=?',(model_id,)).fetchone()
+                if not model:
+                    abort(400)
+                body_code=vehicle_catalog_name('body_code')
+                body_code_key=vehicle_catalog_key(body_code)
+                year_from,year_to=vehicle_catalog_period()
+                if vehicle_body_period_conflict(db,model_id,body_code_key,year_from,year_to):
+                    db.rollback()
+                    flash('Aynı kasa kodu için üretim dönemi çakışıyor.','error')
+                    return redirect(url_for('admin_vehicles'))
+                cursor=db.execute(
+                    'INSERT INTO vehicle_bodies(model_id,body_code,body_code_key,production_year_from,production_year_to) '
+                    'VALUES (?,?,?,?,?)',
+                    (model_id,body_code,body_code_key,year_from,year_to),
+                )
+                record_admin_audit(
+                    db,'vehicle_body_created','vehicle_body',cursor.lastrowid,None,
+                    {'model_id':model_id,'body_code':body_code,'production_year_from':year_from,'production_year_to':year_to},
+                )
+                success_message='Kasa ve üretim dönemi eklendi.'
+            elif action=='update_body':
+                body_id=vehicle_catalog_id('body_id')
+                old=db.execute(
+                    'SELECT vb.*,vm.name model_name,vbr.name brand_name FROM vehicle_bodies vb '
+                    'JOIN vehicle_models vm ON vm.id=vb.model_id '
+                    'JOIN vehicle_brands vbr ON vbr.id=vm.brand_id WHERE vb.id=?',(body_id,)
+                ).fetchone()
+                if not old:
+                    abort(404)
+                model_id=vehicle_catalog_id('model_id')
+                model=db.execute('SELECT id FROM vehicle_models WHERE id=?',(model_id,)).fetchone()
+                if not model:
+                    abort(400)
+                body_code=vehicle_catalog_name('body_code')
+                body_code_key=vehicle_catalog_key(body_code)
+                year_from,year_to=vehicle_catalog_period()
+                if vehicle_body_period_conflict(db,model_id,body_code_key,year_from,year_to,body_id):
+                    db.rollback()
+                    flash('Aynı kasa kodu için üretim dönemi çakışıyor.','error')
+                    return redirect(url_for('admin_vehicles'))
+                db.execute(
+                    'UPDATE vehicle_bodies SET model_id=?,body_code=?,body_code_key=?,production_year_from=?,'
+                    'production_year_to=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',
+                    (model_id,body_code,body_code_key,year_from,year_to,body_id),
+                )
+                sync_vehicle_compatibility_snapshots(db,[body_id])
+                record_admin_audit(
+                    db,'vehicle_body_updated','vehicle_body',body_id,dict(old),
+                    {'model_id':model_id,'body_code':body_code,'production_year_from':year_from,'production_year_to':year_to},
+                )
+                success_message='Kasa ve üretim dönemi güncellendi.'
+            else:
+                body_id=vehicle_catalog_id('body_id')
+                old=db.execute('SELECT * FROM vehicle_bodies WHERE id=?',(body_id,)).fetchone()
+                if not old:
+                    abort(404)
+                if db.execute(
+                    'SELECT 1 FROM product_compatibility WHERE vehicle_body_id=? LIMIT 1',(body_id,)
+                ).fetchone():
+                    db.rollback()
+                    flash('Bu kasa ürün uyumluluklarında kullanılıyor; bağlı kayıtları korumak için silinemez.','error')
+                    return redirect(url_for('admin_vehicles'))
+                db.execute('DELETE FROM vehicle_bodies WHERE id=?',(body_id,))
+                record_admin_audit(db,'vehicle_body_deleted','vehicle_body',body_id,dict(old),None)
+                success_message='Kasa kaydı silindi.'
+            db.commit()
+        except sqlite3.IntegrityError:
+            db.rollback()
+            flash('Aynı ad veya üretim başlangıç yılı için kayıt zaten var.','error')
+            return redirect(url_for('admin_vehicles'))
+        except Exception:
+            db.rollback()
+            raise
+        flash(success_message,'success')
+        return redirect(url_for('admin_vehicles'))
+
+    brands=db.execute(
+        'SELECT vb.*,COUNT(vm.id) model_count FROM vehicle_brands vb '
+        'LEFT JOIN vehicle_models vm ON vm.brand_id=vb.id GROUP BY vb.id ORDER BY vb.name'
+    ).fetchall()
+    models=db.execute(
+        'SELECT vm.*,vbr.name brand_name,COUNT(vb.id) body_count FROM vehicle_models vm '
+        'JOIN vehicle_brands vbr ON vbr.id=vm.brand_id '
+        'LEFT JOIN vehicle_bodies vb ON vb.model_id=vm.id '
+        'GROUP BY vm.id ORDER BY vbr.name,vm.name'
+    ).fetchall()
+    bodies=db.execute(
+        'SELECT vb.*,vm.name model_name,vbr.name brand_name FROM vehicle_bodies vb '
+        'JOIN vehicle_models vm ON vm.id=vb.model_id '
+        'JOIN vehicle_brands vbr ON vbr.id=vm.brand_id '
+        'ORDER BY vbr.name,vm.name,vb.production_year_from,vb.body_code'
+    ).fetchall()
+    return render_template(
+        'admin/vehicles.html',brands=brands,models=models,bodies=bodies,
+    )
+
+@app.route('/admin/araclar/api/marka/<int:brand_id>/modeller')
+@admin_required
+def vehicle_models_for_brand(brand_id):
+    db=get_db()
+    if not db.execute('SELECT 1 FROM vehicle_brands WHERE id=?',(brand_id,)).fetchone():
+        abort(404)
+    models=db.execute(
+        'SELECT id,brand_id,name FROM vehicle_models WHERE brand_id=? ORDER BY name',
+        (brand_id,),
+    ).fetchall()
+    return jsonify(models=[dict(model) for model in models])
+
+@app.route('/admin/araclar/api/model/<int:model_id>/donemler')
+@admin_required
+def vehicle_periods_for_model(model_id):
+    db=get_db()
+    if not db.execute('SELECT 1 FROM vehicle_models WHERE id=?',(model_id,)).fetchone():
+        abort(404)
+    periods=db.execute(
+        'SELECT production_year_from year_from,production_year_to year_to '
+        'FROM vehicle_bodies WHERE model_id=? ORDER BY production_year_from,body_code',
+        (model_id,),
+    ).fetchall()
+    return jsonify(periods=[dict(period) for period in periods])
+
+@app.route('/admin/araclar/api/model/<int:model_id>/kasalar')
+@admin_required
+def vehicle_bodies_for_model_year(model_id):
+    try:
+        year=int(request.args.get('year',''))
+    except ValueError:
+        abort(400)
+    if not 1900<=year<=2200:
+        abort(400)
+    db=get_db()
+    if not db.execute('SELECT 1 FROM vehicle_models WHERE id=?',(model_id,)).fetchone():
+        abort(404)
+    bodies=db.execute(
+        'SELECT vb.id,vb.body_code,vb.production_year_from year_from,vb.production_year_to year_to,'
+        'vm.name vehicle_model,vbr.name vehicle_brand '
+        'FROM vehicle_bodies vb JOIN vehicle_models vm ON vm.id=vb.model_id '
+        'JOIN vehicle_brands vbr ON vbr.id=vm.brand_id '
+        'WHERE vb.model_id=? AND vb.production_year_from<=? '
+        'AND (vb.production_year_to IS NULL OR vb.production_year_to>=?) '
+        'ORDER BY vb.body_code',
+        (model_id,year,year),
+    ).fetchall()
+    return jsonify(bodies=[dict(body) for body in bodies])
 
 @app.route('/admin/siparisler')
 @admin_required

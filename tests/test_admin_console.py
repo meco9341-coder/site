@@ -70,9 +70,103 @@ class AdminConsoleTests(unittest.TestCase):
         self.assertIn('Genel Bakış'.encode(),response.data)
 
     def test_admin_console_pages_render(self):
-        for path in ('/admin/musteriler','/admin/bayiler','/admin/talepler','/admin/staff','/admin/audit','/admin/ayarlar'):
+        for path in ('/admin/musteriler','/admin/bayiler','/admin/talepler','/admin/staff','/admin/audit','/admin/ayarlar','/admin/araclar'):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code,200)
+
+    def test_vehicle_catalog_crud_allows_two_bodies_in_same_production_year(self):
+        token=self.token_for_admin_post()
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'add_brand','name':'BMW',
+        })
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'add_brand','name':'bmw',
+        })
+        with flask_app.app_context():
+            db=get_db()
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM vehicle_brands').fetchone()[0],1)
+            brand_id=db.execute('SELECT id FROM vehicle_brands WHERE name=?',('BMW',)).fetchone()['id']
+
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'add_model','brand_id':brand_id,'name':'3 Serisi',
+        })
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'add_model','brand_id':brand_id,'name':'3 serisi',
+        })
+        with flask_app.app_context():
+            db=get_db()
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM vehicle_models').fetchone()[0],1)
+            model_id=db.execute('SELECT id FROM vehicle_models WHERE brand_id=?',(brand_id,)).fetchone()['id']
+
+        for body_code,year_to in (('F30','2018'),('F31','2019')):
+            response=self.client.post('/admin/araclar',data={
+                'csrf_token':token,'action':'add_body','model_id':model_id,
+                'body_code':body_code,'production_year_from':'2012',
+                'production_year_to':year_to,
+            })
+            self.assertEqual(response.status_code,302)
+        with flask_app.app_context():
+            db=get_db()
+            bodies=db.execute(
+                'SELECT body_code,production_year_from,production_year_to FROM vehicle_bodies '
+                'WHERE model_id=? ORDER BY body_code',(model_id,),
+            ).fetchall()
+            self.assertEqual([tuple(row) for row in bodies],[('F30',2012,2018),('F31',2012,2019)])
+            body_id=db.execute(
+                'SELECT id FROM vehicle_bodies WHERE model_id=? AND body_code=?',(model_id,'F30')
+            ).fetchone()['id']
+        models_response=self.client.get('/admin/araclar/api/marka/{}/modeller'.format(brand_id))
+        self.assertEqual([row['name'] for row in models_response.get_json()['models']],['3 Serisi'])
+        bodies_response=self.client.get(
+            '/admin/araclar/api/model/{}/kasalar?year=2015'.format(model_id)
+        )
+        self.assertEqual(
+            [row['body_code'] for row in bodies_response.get_json()['bodies']],
+            ['F30','F31'],
+        )
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'update_body','body_id':body_id,'model_id':model_id,
+            'body_code':'F30','production_year_from':'2013','production_year_to':'2018',
+        })
+        with flask_app.app_context():
+            self.assertEqual(
+                tuple(get_db().execute(
+                    'SELECT production_year_from,production_year_to FROM vehicle_bodies WHERE id=?',(body_id,)
+                ).fetchone()),
+                (2013,2018),
+            )
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'add_body','model_id':model_id,
+            'body_code':'f30','production_year_from':'2015','production_year_to':'2020',
+        })
+        with flask_app.app_context():
+            self.assertEqual(
+                get_db().execute('SELECT COUNT(*) FROM vehicle_bodies WHERE model_id=?',(model_id,)).fetchone()[0],
+                2,
+            )
+            product_id=get_db().execute(
+                "INSERT INTO products(name) VALUES ('Catalog test product')"
+            ).lastrowid
+            get_db().execute(
+                'INSERT INTO product_compatibility(product_id,vehicle_brand,vehicle_model,body_code,vehicle_body_id) '
+                'VALUES (?,?,?,?,?)',
+                (product_id,'BMW','3 Serisi','F30',body_id),
+            )
+            get_db().commit()
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'delete_body','body_id':body_id,
+        })
+        with flask_app.app_context():
+            self.assertIsNotNone(
+                get_db().execute('SELECT id FROM vehicle_bodies WHERE id=?',(body_id,)).fetchone()
+            )
+            self.assertEqual(get_db().execute('PRAGMA foreign_key_check').fetchall(),[])
+
+    def test_vehicle_catalog_rejects_requests_without_csrf(self):
+        response=self.client.post('/admin/araclar',data={
+            'action':'add_brand','name':'No CSRF',
+        })
+        self.assertEqual(response.status_code,400)
 
     def test_staff_routes_require_super_admin(self):
         db_token=self.token_for_admin_post()

@@ -260,6 +260,81 @@ class ProductCatalogTests(unittest.TestCase):
         self.assertIn(b'F30',page.data)
         self.assertIn(b'2012',page.data)
 
+    def test_product_fitment_can_reference_a_catalog_body_and_uses_its_canonical_period(self):
+        with flask_app.app_context():
+            db=get_db()
+            brand_id=db.execute(
+                'INSERT INTO vehicle_brands(name,name_key) VALUES (?,?)',('BMW','bmw'),
+            ).lastrowid
+            model_id=db.execute(
+                'INSERT INTO vehicle_models(brand_id,name,name_key) VALUES (?,?,?)',
+                (brand_id,'3 Serisi','3 serisi'),
+            ).lastrowid
+            body_id=db.execute(
+                'INSERT INTO vehicle_bodies(model_id,body_code,body_code_key,production_year_from,production_year_to) '
+                'VALUES (?,?,?,?,?)',(model_id,'F30','f30',2012,2018),
+            ).lastrowid
+            db.commit()
+        data=self.product_data(sku='FIT-CATALOG-1')
+        data.update({
+            'compat_vehicle_body_id':[str(body_id)],
+            'compat_headlight':['LED'],'compat_bulb':['H7'],'compat_socket':['PX26d'],
+        })
+        self.client.post('/admin/urunler',data=data)
+        with flask_app.app_context():
+            row=get_db().execute(
+                'SELECT id,vehicle_brand,vehicle_model,body_code,year_from,year_to,vehicle_body_id,verification_status '
+                'FROM product_compatibility WHERE product_id=(SELECT id FROM products WHERE code=?)',
+                ('FIT-CATALOG-1',),
+            ).fetchone()
+            self.assertEqual(tuple(row[1:]),('BMW','3 Serisi','F30',2012,2018,body_id,'unverified'))
+            compatibility_id=row['id']
+            product_id=get_db().execute('SELECT id FROM products WHERE code=?',('FIT-CATALOG-1',)).fetchone()['id']
+        product_page=self.client.get('/urun/{}'.format(product_id))
+        self.assertNotIn(b'BMW 3 Serisi',product_page.data)
+        self.assertIn('doğrulanmış araç uyumluluğu'.encode(),product_page.data)
+        edit_page=self.client.get('/admin/urun/{}/duzenle'.format(product_id))
+        self.assertEqual(edit_page.status_code,200)
+        self.assertIn('name="compat_vehicle_year"'.encode(),edit_page.data)
+        self.assertIn('Doğrulanmamış kayıt'.encode(),edit_page.data)
+        edit_data=self.product_data(sku='FIT-CATALOG-1')
+        edit_data.update({
+            'compat_id':[str(compatibility_id)],'compat_brand':['BMW'],
+            'compat_model':['3 Serisi'],'compat_body':['F30'],
+            'compat_year_from':['2012'],'compat_year_to':['2018'],
+            'compat_headlight':['LED'],'compat_bulb':['H7'],'compat_socket':['PX26d'],
+        })
+        duplicate_data=dict(edit_data)
+        duplicate_data['compat_id']=[str(compatibility_id),str(compatibility_id)]
+        self.assertEqual(
+            self.client.post('/admin/urun/{}/duzenle'.format(product_id),data=duplicate_data).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post('/admin/urun/{}/duzenle'.format(product_id),data=edit_data).status_code,
+            302,
+        )
+        with flask_app.app_context():
+            self.assertEqual(
+                get_db().execute(
+                    'SELECT verification_status FROM product_compatibility WHERE product_id=?',
+                    (product_id,),
+                ).fetchone()['verification_status'],
+                'unverified',
+            )
+        mismatched_data=self.product_data(sku='FIT-CATALOG-MISMATCH')
+        mismatched_data.update({
+            'compat_vehicle_body_id':[str(body_id)],
+            'compat_vehicle_brand_id':['999'],
+            'compat_vehicle_model_id':[str(model_id)],
+            'compat_vehicle_year':['2015'],
+        })
+        self.assertEqual(self.client.post('/admin/urunler',data=mismatched_data).status_code,400)
+        with flask_app.app_context():
+            self.assertIsNone(
+                get_db().execute('SELECT id FROM products WHERE code=?',('FIT-CATALOG-MISMATCH',)).fetchone()
+            )
+
     def test_unconfirmed_compatibility_is_not_guessed_or_auto_assigned(self):
         product_id=self.create_product(sku='FIT-UNKNOWN')
         with flask_app.app_context():
@@ -558,8 +633,34 @@ class ProductCatalogTests(unittest.TestCase):
                 self.assertEqual(tuple(product),('Legacy lamp','OLD-1','F30','Keep this description',3,'legacy.png',None))
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM product_compatibility').fetchone()[0],0)
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM product_images').fetchone()[0],0)
-                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],5)
+                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],6)
+                self.assertIn(
+                    'vehicle_body_id',
+                    {row['name'] for row in db.execute('PRAGMA table_info(product_compatibility)')},
+                )
                 self.assertEqual(list(db.execute('PRAGMA foreign_key_check')),[])
+
+    def test_vehicle_catalog_migration_preserves_existing_text_fitments(self):
+        product_id=self.create_product(sku='FIT-MIGRATION')
+        with flask_app.app_context():
+            db=get_db()
+            db.execute(
+                'INSERT INTO product_compatibility(product_id,vehicle_brand,vehicle_model,body_code,year_from,year_to,bulb_type) '
+                'VALUES (?,?,?,?,?,?,?)',
+                (product_id,'BMW','3 Serisi','F30',2012,2018,'H7'),
+            )
+            db.execute('PRAGMA user_version = 5')
+            db.commit()
+        with flask_app.app_context():
+            init_db()
+            db=get_db()
+            fitment=db.execute(
+                'SELECT vehicle_brand,vehicle_model,body_code,year_from,year_to,bulb_type,vehicle_body_id,verification_status '
+                'FROM product_compatibility WHERE product_id=?',(product_id,),
+            ).fetchone()
+            self.assertEqual(tuple(fitment),('BMW','3 Serisi','F30',2012,2018,'H7',None,'verified'))
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],6)
+            self.assertEqual(list(db.execute('PRAGMA foreign_key_check')),[])
 
 
 if __name__=='__main__':
