@@ -1,12 +1,13 @@
 import os, re, sqlite3, secrets, uuid, time, threading, struct, zlib, csv, io, json, zipfile, posixpath, hashlib, unicodedata
 import xml.etree.ElementTree as ET
 from functools import wraps
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from flask import Flask, g, render_template, request, redirect, url_for, session, flash, jsonify, send_from_directory, abort
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.exceptions import HTTPException
 from xml.sax.saxutils import escape
+from urllib.parse import urlparse
 from dotenv import load_dotenv
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -92,6 +93,30 @@ PAYMENT_STATUS_LABELS = {
     'approved': 'Ödeme Onaylandı',
     'cancelled': 'İptal Edildi',
     'refund_required': 'İade gerekiyor',
+}
+VEHICLE_LIGHT_TECHNOLOGIES = (
+    'Halojen far','Xenon far','Bi-Xenon far','LED far','Full LED far',
+    'Matrix LED far','Adaptif LED far',
+)
+VEHICLE_LIGHT_OPTICS = {
+    'projector':'Projektör mercekli',
+    'reflector':'Reflektörlü',
+    'other':'Diğer',
+    'unknown':'Bilinmiyor',
+}
+VEHICLE_LIGHT_POSITIONS = {
+    'low_beam':'Kısa far',
+    'high_beam':'Uzun far',
+    'fog':'Sis farı',
+    'parking':'Park lambası',
+    'turn_signal':'Sinyal lambası',
+    'daytime_running':'Gündüz farı',
+    'rear_brake':'Arka fren / stop lambası',
+    'rear_tail':'Arka park lambası',
+    'rear_turn_signal':'Arka sinyal lambası',
+    'reverse':'Geri vites lambası',
+    'rear_fog':'Arka sis lambası',
+    'other':'Diğer',
 }
 INVENTORY_STATUS_LABELS = {
     'legacy': 'Eski sipariş (stok hareketi yok)',
@@ -215,6 +240,7 @@ def init_db():
     migrate_admin_console(db)
     migrate_site_settings(db)
     migrate_vehicle_catalog(db)
+    migrate_vehicle_lighting(db)
 
 def migrate_order_inventory(db):
     if db.execute('PRAGMA user_version').fetchone()[0] >= 2:
@@ -645,6 +671,64 @@ def migrate_vehicle_catalog(db):
             'ON product_compatibility(vehicle_body_id)'
         )
         db.execute('PRAGMA user_version = 6')
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+def migrate_vehicle_lighting(db):
+    if db.execute('PRAGMA user_version').fetchone()[0] >= 7:
+        return
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        db.execute('''
+            CREATE TABLE IF NOT EXISTS vehicle_light_configurations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                vehicle_body_id INTEGER NOT NULL,
+                configuration_name TEXT NOT NULL,
+                configuration_key TEXT NOT NULL,
+                headlight_technology TEXT NOT NULL,
+                headlight_optics TEXT NOT NULL DEFAULT 'unknown'
+                    CHECK(headlight_optics IN ('projector','reflector','other','unknown')),
+                equipment_type TEXT NOT NULL
+                    CHECK(equipment_type IN ('factory','optional')),
+                source_name TEXT,
+                source_url TEXT,
+                verification_status TEXT NOT NULL DEFAULT 'unverified'
+                    CHECK(verification_status IN ('unverified','verified','rejected')),
+                verified_at TEXT,
+                approved_at TEXT,
+                approved_by INTEGER,
+                notes TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(vehicle_body_id,configuration_key),
+                FOREIGN KEY(vehicle_body_id) REFERENCES vehicle_bodies(id) ON DELETE RESTRICT,
+                FOREIGN KEY(approved_by) REFERENCES users(id) ON DELETE SET NULL
+            )
+        ''')
+        db.execute('''
+            CREATE TABLE IF NOT EXISTS vehicle_light_bulbs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                configuration_id INTEGER NOT NULL,
+                position TEXT NOT NULL CHECK(position IN (
+                    'low_beam','high_beam','fog','parking','turn_signal',
+                    'daytime_running','rear_brake','rear_tail','rear_turn_signal',
+                    'reverse','rear_fog','other'
+                )),
+                bulb_type TEXT NOT NULL,
+                socket_type TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(configuration_id,position),
+                FOREIGN KEY(configuration_id)
+                    REFERENCES vehicle_light_configurations(id) ON DELETE CASCADE
+            )
+        ''')
+        db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_vehicle_light_config_body_status '
+            'ON vehicle_light_configurations(vehicle_body_id,verification_status,approved_at)'
+        )
+        db.execute('PRAGMA user_version = 7')
         db.commit()
     except Exception:
         db.rollback()
@@ -3078,6 +3162,7 @@ def admin_vehicles():
                     'WHERE vm.brand_id=?',(brand_id,)
                 )]
                 sync_vehicle_compatibility_snapshots(db,body_ids)
+                invalidate_vehicle_light_approvals(db,body_ids)
                 record_admin_audit(db,'vehicle_brand_updated','vehicle_brand',brand_id,dict(old),{'name':name})
                 success_message='Araç markası güncellendi.'
             elif action=='delete_brand':
@@ -3128,6 +3213,7 @@ def admin_vehicles():
                     'SELECT id FROM vehicle_bodies WHERE model_id=?',(model_id,)
                 )]
                 sync_vehicle_compatibility_snapshots(db,body_ids)
+                invalidate_vehicle_light_approvals(db,body_ids)
                 record_admin_audit(
                     db,'vehicle_model_updated','vehicle_model',model_id,dict(old),
                     {'brand_id':brand_id,'name':name},
@@ -3193,6 +3279,7 @@ def admin_vehicles():
                     (model_id,body_code,body_code_key,year_from,year_to,body_id),
                 )
                 sync_vehicle_compatibility_snapshots(db,[body_id])
+                invalidate_vehicle_light_approvals(db,[body_id])
                 record_admin_audit(
                     db,'vehicle_body_updated','vehicle_body',body_id,dict(old),
                     {'model_id':model_id,'body_code':body_code,'production_year_from':year_from,'production_year_to':year_to},
@@ -3203,11 +3290,17 @@ def admin_vehicles():
                 old=db.execute('SELECT * FROM vehicle_bodies WHERE id=?',(body_id,)).fetchone()
                 if not old:
                     abort(404)
-                if db.execute(
-                    'SELECT 1 FROM product_compatibility WHERE vehicle_body_id=? LIMIT 1',(body_id,)
-                ).fetchone():
+                if (
+                    db.execute(
+                        'SELECT 1 FROM product_compatibility WHERE vehicle_body_id=? LIMIT 1',(body_id,)
+                    ).fetchone()
+                    or db.execute(
+                        'SELECT 1 FROM vehicle_light_configurations WHERE vehicle_body_id=? LIMIT 1',
+                        (body_id,),
+                    ).fetchone()
+                ):
                     db.rollback()
-                    flash('Bu kasa ürün uyumluluklarında kullanılıyor; bağlı kayıtları korumak için silinemez.','error')
+                    flash('Bu kasaya bağlı ürün veya aydınlatma uyumlulukları var; kayıtları korumak için silinemez.','error')
                     return redirect(url_for('admin_vehicles'))
                 db.execute('DELETE FROM vehicle_bodies WHERE id=?',(body_id,))
                 record_admin_audit(db,'vehicle_body_deleted','vehicle_body',body_id,dict(old),None)
@@ -3291,6 +3384,379 @@ def vehicle_bodies_for_model_year(model_id):
         (model_id,year,year),
     ).fetchall()
     return jsonify(bodies=[dict(body) for body in bodies])
+
+def vehicle_light_source(source_name,source_url,allow_missing=False):
+    source_name=(source_name or '').strip()
+    source_url=(source_url or '').strip()
+    if not source_name and not source_url and allow_missing:
+        return None,None
+    if len(source_name)>200 or len(source_url)>2000 or any(
+        char.isspace() or ord(char)<32 for char in source_url
+    ):
+        abort(400)
+    try:
+        parsed=urlparse(source_url)
+    except ValueError:
+        abort(400)
+    if (
+        not source_name or not source_url or parsed.scheme!='https'
+        or not parsed.hostname or parsed.username or parsed.password
+    ):
+        abort(400)
+    return source_name,source_url
+
+def invalidate_vehicle_light_configuration(db,configuration_id):
+    old=db.execute(
+        'SELECT * FROM vehicle_light_configurations WHERE id=?',(configuration_id,)
+    ).fetchone()
+    if not old or (
+        old['verification_status']=='unverified' and not old['verified_at']
+        and not old['approved_at'] and not old['approved_by']
+    ):
+        return
+    db.execute(
+        "UPDATE vehicle_light_configurations SET verification_status='unverified',"
+        'verified_at=NULL,approved_at=NULL,approved_by=NULL,updated_at=CURRENT_TIMESTAMP '
+        'WHERE id=?',(configuration_id,),
+    )
+    record_admin_audit(
+        db,'vehicle_lighting_invalidated','vehicle_light_configuration',configuration_id,
+        dict(old),{'verification_status':'unverified','reason':'Aydınlatma verisi değiştirildi.'},
+    )
+
+def invalidate_vehicle_light_approvals(db,body_ids):
+    for row in db.execute(
+        'SELECT id FROM vehicle_light_configurations WHERE vehicle_body_id IN ({})'.format(
+            ','.join('?' for _ in body_ids)
+        ),body_ids,
+    ).fetchall() if body_ids else []:
+        invalidate_vehicle_light_configuration(db,row['id'])
+
+def vehicle_lighting_config_id(body_id):
+    configuration_id=vehicle_catalog_id('configuration_id')
+    if not get_db().execute(
+        'SELECT 1 FROM vehicle_light_configurations WHERE id=? AND vehicle_body_id=?',
+        (configuration_id,body_id),
+    ).fetchone():
+        abort(404)
+    return configuration_id
+
+@app.route('/admin/araclar/<int:body_id>/aydinlatma',methods=['GET','POST'])
+@admin_required
+def admin_vehicle_lighting(body_id):
+    db=get_db()
+    body=db.execute(
+        'SELECT vb.*,vm.name model_name,vbr.name brand_name FROM vehicle_bodies vb '
+        'JOIN vehicle_models vm ON vm.id=vb.model_id '
+        'JOIN vehicle_brands vbr ON vbr.id=vm.brand_id WHERE vb.id=?',(body_id,)
+    ).fetchone()
+    if not body:
+        abort(404)
+    if request.method=='POST':
+        action=request.form.get('action','')
+        if action not in {
+            'add_configuration','update_configuration','add_bulb','remove_bulb',
+            'verify_configuration','approve_configuration','reject_configuration',
+        }:
+            abort(400)
+        success_message='Aydınlatma kaydı güncellendi.'
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            if action=='add_configuration':
+                name=vehicle_catalog_name('configuration_name',120)
+                technology=request.form.get('headlight_technology','')
+                optics=request.form.get('headlight_optics','')
+                equipment_type=request.form.get('equipment_type','')
+                if (
+                    technology not in VEHICLE_LIGHT_TECHNOLOGIES
+                    or optics not in VEHICLE_LIGHT_OPTICS
+                    or equipment_type not in {'factory','optional'}
+                ):
+                    abort(400)
+                source_name,source_url=vehicle_light_source(
+                    request.form.get('source_name'),request.form.get('source_url'),allow_missing=True,
+                )
+                notes=request.form.get('notes','').strip()
+                if len(notes)>2000:
+                    abort(400)
+                cursor=db.execute(
+                    'INSERT INTO vehicle_light_configurations('
+                    'vehicle_body_id,configuration_name,configuration_key,headlight_technology,'
+                    'headlight_optics,equipment_type,source_name,source_url,notes) VALUES (?,?,?,?,?,?,?,?,?)',
+                    (
+                        body_id,name,vehicle_catalog_key(name),technology,optics,equipment_type,
+                        source_name,source_url,notes or None,
+                    ),
+                )
+                record_admin_audit(
+                    db,'vehicle_lighting_created','vehicle_light_configuration',cursor.lastrowid,None,
+                    {
+                        'vehicle_body_id':body_id,'configuration_name':name,
+                        'headlight_technology':technology,'headlight_optics':optics,
+                        'equipment_type':equipment_type,
+                        'source_name':source_name,'source_url':source_url,'notes':notes or None,
+                    },
+                )
+                success_message='Aydınlatma donanımı doğrulanmamış olarak eklendi.'
+            elif action=='update_configuration':
+                configuration_id=vehicle_lighting_config_id(body_id)
+                old=db.execute(
+                    'SELECT * FROM vehicle_light_configurations WHERE id=?',(configuration_id,)
+                ).fetchone()
+                name=vehicle_catalog_name('configuration_name',120)
+                technology=request.form.get('headlight_technology','')
+                optics=request.form.get('headlight_optics','')
+                equipment_type=request.form.get('equipment_type','')
+                if (
+                    technology not in VEHICLE_LIGHT_TECHNOLOGIES
+                    or optics not in VEHICLE_LIGHT_OPTICS
+                    or equipment_type not in {'factory','optional'}
+                ):
+                    abort(400)
+                source_name,source_url=vehicle_light_source(
+                    request.form.get('source_name'),request.form.get('source_url'),allow_missing=True,
+                )
+                notes=request.form.get('notes','').strip()
+                if len(notes)>2000:
+                    abort(400)
+                db.execute(
+                    "UPDATE vehicle_light_configurations SET configuration_name=?,configuration_key=?,"
+                    "headlight_technology=?,headlight_optics=?,equipment_type=?,source_name=?,source_url=?,notes=?,"
+                    "verification_status='unverified',verified_at=NULL,approved_at=NULL,approved_by=NULL,"
+                    'updated_at=CURRENT_TIMESTAMP WHERE id=?',
+                    (
+                        name,vehicle_catalog_key(name),technology,optics,equipment_type,
+                        source_name,source_url,notes or None,configuration_id,
+                    ),
+                )
+                record_admin_audit(
+                    db,'vehicle_lighting_updated','vehicle_light_configuration',configuration_id,
+                    dict(old),{
+                        'vehicle_body_id':body_id,'configuration_name':name,
+                        'headlight_technology':technology,'headlight_optics':optics,
+                        'equipment_type':equipment_type,
+                        'source_name':source_name,'source_url':source_url,'notes':notes or None,
+                        'verification_status':'unverified',
+                    },
+                )
+                success_message='Kayıt güncellendi; doğrulama ve yönetici onayı kaldırıldı.'
+            elif action=='add_bulb':
+                configuration_id=vehicle_lighting_config_id(body_id)
+                position=request.form.get('position','')
+                bulb_type=request.form.get('bulb_type','').strip()
+                socket_type=request.form.get('socket_type','').strip()
+                if position not in VEHICLE_LIGHT_POSITIONS or not bulb_type or len(bulb_type)>100 or len(socket_type)>100:
+                    abort(400)
+                cursor=db.execute(
+                    'INSERT INTO vehicle_light_bulbs(configuration_id,position,bulb_type,socket_type) '
+                    'VALUES (?,?,?,?)',
+                    (configuration_id,position,bulb_type,socket_type or None),
+                )
+                invalidate_vehicle_light_configuration(db,configuration_id)
+                record_admin_audit(
+                    db,'vehicle_lighting_bulb_created','vehicle_light_bulb',cursor.lastrowid,None,
+                    {
+                        'configuration_id':configuration_id,'position':position,
+                        'bulb_type':bulb_type,'socket_type':socket_type or None,
+                    },
+                )
+                success_message='Lamba konumu eklendi. Kayıt yeniden doğrulanmalı.'
+            elif action=='remove_bulb':
+                bulb_id=vehicle_catalog_id('bulb_id')
+                bulb=db.execute(
+                    'SELECT vlb.* FROM vehicle_light_bulbs vlb '
+                    'JOIN vehicle_light_configurations vlc ON vlc.id=vlb.configuration_id '
+                    'WHERE vlb.id=? AND vlc.vehicle_body_id=?',(bulb_id,body_id)
+                ).fetchone()
+                if not bulb:
+                    abort(404)
+                db.execute('DELETE FROM vehicle_light_bulbs WHERE id=?',(bulb_id,))
+                invalidate_vehicle_light_configuration(db,bulb['configuration_id'])
+                record_admin_audit(
+                    db,'vehicle_lighting_bulb_deleted','vehicle_light_bulb',bulb_id,dict(bulb),None,
+                )
+                success_message='Lamba konumu kaldırıldı. Kayıt yeniden doğrulanmalı.'
+            elif action=='verify_configuration':
+                configuration_id=vehicle_lighting_config_id(body_id)
+                config=db.execute(
+                    'SELECT * FROM vehicle_light_configurations WHERE id=?',(configuration_id,)
+                ).fetchone()
+                vehicle_light_source(config['source_name'],config['source_url'])
+                try:
+                    verified_at=date.fromisoformat(request.form.get('verified_at','').strip())
+                except ValueError:
+                    abort(400)
+                if verified_at>date.today() or not db.execute(
+                    'SELECT 1 FROM vehicle_light_bulbs WHERE configuration_id=? LIMIT 1',
+                    (configuration_id,),
+                ).fetchone():
+                    abort(400)
+                db.execute(
+                    "UPDATE vehicle_light_configurations SET verification_status='verified',"
+                    'verified_at=?,approved_at=NULL,approved_by=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?',
+                    (verified_at.isoformat(),configuration_id),
+                )
+                record_admin_audit(
+                    db,'vehicle_lighting_verified','vehicle_light_configuration',configuration_id,
+                    dict(config),{'verification_status':'verified','verified_at':verified_at.isoformat()},
+                )
+                success_message='Kaynakla doğrulandı; müşterilere gösterilmesi için yönetici onayı gerekiyor.'
+            elif action=='approve_configuration':
+                actor=current_user()
+                if actor['role']!='admin' or actor['admin_role']!='super_admin':
+                    abort(403)
+                configuration_id=vehicle_lighting_config_id(body_id)
+                config=db.execute(
+                    'SELECT * FROM vehicle_light_configurations WHERE id=?',(configuration_id,)
+                ).fetchone()
+                vehicle_light_source(config['source_name'],config['source_url'])
+                if (
+                    config['verification_status']!='verified' or not config['verified_at']
+                    or not db.execute(
+                        'SELECT 1 FROM vehicle_light_bulbs WHERE configuration_id=? LIMIT 1',
+                        (configuration_id,),
+                    ).fetchone()
+                ):
+                    abort(400)
+                db.execute(
+                    'UPDATE vehicle_light_configurations SET approved_at=CURRENT_TIMESTAMP,'
+                    'approved_by=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',
+                    (actor['id'],configuration_id),
+                )
+                record_admin_audit(
+                    db,'vehicle_lighting_approved','vehicle_light_configuration',configuration_id,
+                    {'verification_status':'verified','approved_at':config['approved_at']},
+                    {'verification_status':'verified','approved_by':actor['id']},
+                )
+                success_message='Yönetici onayı verildi; doğrulanmış kayıt müşterilere açıldı.'
+            else:
+                actor=current_user()
+                if actor['role']!='admin' or actor['admin_role']!='super_admin':
+                    abort(403)
+                configuration_id=vehicle_lighting_config_id(body_id)
+                config=db.execute(
+                    'SELECT * FROM vehicle_light_configurations WHERE id=?',(configuration_id,)
+                ).fetchone()
+                reason=request.form.get('reason','').strip()
+                if not reason or len(reason)>1000:
+                    abort(400)
+                db.execute(
+                    "UPDATE vehicle_light_configurations SET verification_status='rejected',"
+                    'approved_at=NULL,approved_by=NULL,notes=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',
+                    (reason,configuration_id),
+                )
+                record_admin_audit(
+                    db,'vehicle_lighting_rejected','vehicle_light_configuration',configuration_id,
+                    dict(config),{'verification_status':'rejected','reason':reason},
+                )
+                success_message='Kayıt reddedildi ve müşteri kataloğundan kaldırıldı.'
+            db.commit()
+        except sqlite3.IntegrityError:
+            db.rollback()
+            flash('Bu konum veya yapılandırma adı zaten kayıtlı.','error')
+            return redirect(url_for('admin_vehicle_lighting',body_id=body_id))
+        except Exception:
+            db.rollback()
+            raise
+        flash(success_message,'success')
+        return redirect(url_for('admin_vehicle_lighting',body_id=body_id))
+
+    configurations=db.execute(
+        'SELECT * FROM vehicle_light_configurations WHERE vehicle_body_id=? '
+        'ORDER BY configuration_name,id',(body_id,)
+    ).fetchall()
+    bulbs_by_configuration={}
+    for config in configurations:
+        bulbs_by_configuration[config['id']]=db.execute(
+            'SELECT * FROM vehicle_light_bulbs WHERE configuration_id=? '
+            'ORDER BY position',(config['id'],)
+        ).fetchall()
+    return render_template(
+        'admin/vehicle_lighting.html',body=body,configurations=configurations,
+        bulbs_by_configuration=bulbs_by_configuration,
+        light_technologies=VEHICLE_LIGHT_TECHNOLOGIES,
+        light_optics=VEHICLE_LIGHT_OPTICS,
+        light_positions=VEHICLE_LIGHT_POSITIONS,
+        current_date=date.today().isoformat(),
+    )
+
+@app.route('/arac-aydinlatma')
+def vehicle_lighting_catalog():
+    brands=get_db().execute(
+        'SELECT DISTINCT vbr.id,vbr.name FROM vehicle_brands vbr '
+        'JOIN vehicle_models vm ON vm.brand_id=vbr.id '
+        'JOIN vehicle_bodies vb ON vb.model_id=vm.id ORDER BY vbr.name'
+    ).fetchall()
+    return render_template(
+        'vehicle_lighting.html',vehicle_brands=brands,
+        light_positions=VEHICLE_LIGHT_POSITIONS,
+    )
+
+@app.route('/api/arac-aydinlatma/marka/<int:brand_id>/modeller')
+def public_vehicle_models(brand_id):
+    models=get_db().execute(
+        'SELECT vm.id,vm.name FROM vehicle_models vm '
+        'JOIN vehicle_bodies vb ON vb.model_id=vm.id '
+        'WHERE vm.brand_id=? GROUP BY vm.id ORDER BY vm.name',(brand_id,)
+    ).fetchall()
+    return jsonify(models=[dict(row) for row in models])
+
+@app.route('/api/arac-aydinlatma/model/<int:model_id>/donemler')
+def public_vehicle_periods(model_id):
+    periods=get_db().execute(
+        'SELECT production_year_from year_from,production_year_to year_to '
+        'FROM vehicle_bodies WHERE model_id=? ORDER BY production_year_from,body_code',
+        (model_id,),
+    ).fetchall()
+    return jsonify(periods=[dict(row) for row in periods])
+
+@app.route('/api/arac-aydinlatma/model/<int:model_id>/kasalar')
+def public_vehicle_bodies(model_id):
+    try:
+        year=int(request.args.get('year',''))
+    except ValueError:
+        abort(400)
+    if not 1900<=year<=2200:
+        abort(400)
+    db=get_db()
+    bodies=db.execute(
+        'SELECT id,body_code,production_year_from year_from,production_year_to year_to '
+        'FROM vehicle_bodies WHERE model_id=? AND production_year_from<=? '
+        'AND (production_year_to IS NULL OR production_year_to>=?) ORDER BY body_code',
+        (model_id,year,year),
+    ).fetchall()
+    return jsonify(bodies=[dict(row) for row in bodies])
+
+@app.route('/api/arac-aydinlatma/kasa/<int:body_id>')
+def public_vehicle_lighting(body_id):
+    if not get_db().execute('SELECT 1 FROM vehicle_bodies WHERE id=?',(body_id,)).fetchone():
+        abort(404)
+    configurations=get_db().execute(
+        "SELECT id,configuration_name,headlight_technology,headlight_optics,equipment_type,source_name,"
+        'source_url,verified_at FROM vehicle_light_configurations '
+        "WHERE vehicle_body_id=? AND verification_status='verified' AND approved_at IS NOT NULL "
+        'AND approved_by IS NOT NULL '
+        'ORDER BY equipment_type,configuration_name',
+        (body_id,),
+    ).fetchall()
+    result=[]
+    for config in configurations:
+        item=dict(config)
+        item['headlight_optics_label']=VEHICLE_LIGHT_OPTICS[item['headlight_optics']]
+        item['lamps']=[
+            {
+                'position':bulb['position'],
+                'position_label':VEHICLE_LIGHT_POSITIONS[bulb['position']],
+                'bulb_type':bulb['bulb_type'],
+                'socket_type':bulb['socket_type'],
+            }
+            for bulb in get_db().execute(
+                'SELECT position,bulb_type,socket_type FROM vehicle_light_bulbs '
+                'WHERE configuration_id=? ORDER BY position',(config['id'],)
+            )
+        ]
+        result.append(item)
+    return jsonify(configurations=result)
 
 @app.route('/admin/siparisler')
 @admin_required

@@ -1,0 +1,94 @@
+{% extends 'admin/base.html' %}
+{% block title %}Araç Aydınlatma Kaydı{% endblock %}
+{% block content %}
+<p><a href="/admin/araclar">← Araç kataloğuna dön</a></p>
+<div class="admin-page-heading">
+  <div><p class="admin-eyebrow">KAYNAK VE ONAY SÜRECİ</p><h1>{{body.brand_name}} {{body.model_name}} · {{body.body_code}}</h1><p>{{body.production_year_from}}–{{body.production_year_to or 'devam ediyor'}} üretim dönemi</p></div>
+</div>
+<div class="panel vehicle-lighting-notice">
+  <strong>Doğrulanmamış veya onaylanmamış bilgiler müşterilere gösterilmez.</strong>
+  <p>Eksik lamba konumlarını eklemeyin; listede olmayan konumlar bilinmiyor kabul edilir. Bir donanım kaydındaki lamba bilgileri aynı kaynak ve doğrulama sürecini paylaşır. İçeriği değiştirmek doğrulamayı ve yönetici onayını kaldırır.</p>
+</div>
+
+<section class="panel vehicle-lighting-create">
+  <h2>Aydınlatma donanımı ekle</h2>
+  <form class="form vehicle-lighting-form" method="post">
+    <input type="hidden" name="action" value="add_configuration">
+    <label>Donanım seçeneği adı<input name="configuration_name" maxlength="120" placeholder="Örn. Standart halojen" required></label>
+    <label>Far teknolojisi<select name="headlight_technology" required><option value="">Seçin</option>{% for technology in light_technologies %}<option value="{{technology}}">{{technology}}</option>{% endfor %}</select></label>
+    <label>Optik yapı<select name="headlight_optics" required>{% for key,label in light_optics.items() %}<option value="{{key}}" {% if key=='unknown' %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+    <label>Donanım durumu<select name="equipment_type" required><option value="factory">Fabrika çıkışı</option><option value="optional">Opsiyonel donanım</option></select></label>
+    <label>Bilgi kaynağı adı<input name="source_name" maxlength="200" placeholder="Üretici kataloğu, ampul üreticisi vb."></label>
+    <label class="wide-field">Kaynak adresi (HTTPS)<input type="url" name="source_url" maxlength="2000" placeholder="https://…" pattern="https://.*"></label>
+    <label class="wide-field">Açıklama / not<textarea name="notes" maxlength="2000"></textarea></label>
+    <button class="btn primary">Doğrulanmamış taslak oluştur</button>
+  </form>
+</section>
+
+{% for config in configurations %}
+<section class="panel vehicle-lighting-config">
+  <div class="admin-section-heading">
+    <div><p class="admin-eyebrow">{{'Fabrika çıkışı' if config.equipment_type=='factory' else 'Opsiyonel donanım'}}</p><h2>{{config.configuration_name}}</h2></div>
+    <span class="vehicle-lighting-status status-{{config.verification_status}}">{{{'unverified':'Doğrulanmamış','verified':'Doğrulandı','rejected':'Reddedildi'}[config.verification_status]}}{% if config.approved_at %} · Onaylı{% endif %}</span>
+  </div>
+  <form class="form vehicle-lighting-form" method="post">
+    <input type="hidden" name="action" value="update_configuration">
+    <input type="hidden" name="configuration_id" value="{{config.id}}">
+    <label>Donanım seçeneği adı<input name="configuration_name" maxlength="120" value="{{config.configuration_name}}" required></label>
+    <label>Far teknolojisi<select name="headlight_technology" required>{% for technology in light_technologies %}<option value="{{technology}}" {% if config.headlight_technology==technology %}selected{% endif %}>{{technology}}</option>{% endfor %}</select></label>
+    <label>Optik yapı<select name="headlight_optics" required>{% for key,label in light_optics.items() %}<option value="{{key}}" {% if config.headlight_optics==key %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+    <label>Donanım durumu<select name="equipment_type"><option value="factory" {% if config.equipment_type=='factory' %}selected{% endif %}>Fabrika çıkışı</option><option value="optional" {% if config.equipment_type=='optional' %}selected{% endif %}>Opsiyonel donanım</option></select></label>
+    <label>Bilgi kaynağı adı<input name="source_name" maxlength="200" value="{{config.source_name or ''}}"></label>
+    <label class="wide-field">Kaynak adresi (HTTPS)<input type="url" name="source_url" maxlength="2000" value="{{config.source_url or ''}}" placeholder="https://…" pattern="https://.*"></label>
+    <label class="wide-field">Açıklama / not<textarea name="notes" maxlength="2000">{{config.notes or ''}}</textarea></label>
+    <button class="btn outline">Kaydı düzenle ve doğrulamayı sıfırla</button>
+  </form>
+
+  <h3>Lamba konumları</h3>
+  {% set bulbs=bulbs_by_configuration[config.id] %}
+  {% if bulbs %}
+  <div class="admin-table-wrap"><table class="admin-table vehicle-lighting-table">
+    <thead><tr><th>Konum</th><th>Ampul tipi</th><th>Soket</th><th></th></tr></thead>
+    <tbody>{% for bulb in bulbs %}<tr>
+      <td>{{light_positions[bulb.position]}}</td><td>{{bulb.bulb_type}}</td><td>{{bulb.socket_type or '—'}}</td>
+      <td><form method="post"><input type="hidden" name="action" value="remove_bulb"><input type="hidden" name="bulb_id" value="{{bulb.id}}"><button class="btn ghost">Kaldır</button></form></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p>Henüz lamba konumu eklenmedi. Eksik veya bilinmeyen konumları tahmin ederek doldurmayın.</p>{% endif %}
+  <form class="form vehicle-lighting-form vehicle-bulb-form" method="post">
+    <input type="hidden" name="action" value="add_bulb">
+    <input type="hidden" name="configuration_id" value="{{config.id}}">
+    <label>Lamba konumu<select name="position" required><option value="">Seçin</option>{% for position,label in light_positions.items() %}<option value="{{position}}">{{label}}</option>{% endfor %}</select></label>
+    <label>Ampul / ışık tipi<input name="bulb_type" list="vehicle-bulb-types" maxlength="100" placeholder="Örn. H7 veya entegre LED" required></label>
+    <label>Soket tipi<input name="socket_type" maxlength="100" placeholder="Bilinmiyorsa boş bırakın"></label>
+    <button class="btn outline">Konum ekle</button>
+  </form>
+  {% if config.verification_status!='verified' %}
+  <form class="vehicle-lighting-decision" method="post">
+    <input type="hidden" name="action" value="verify_configuration"><input type="hidden" name="configuration_id" value="{{config.id}}">
+    <label>Kaynağı son doğrulama tarihi<input type="date" name="verified_at" value="{{current_date}}" max="{{current_date}}" required></label>
+    <button class="btn primary">Kaynakla doğruladım</button>
+  </form>
+  {% elif not config.approved_at %}
+  <div class="vehicle-lighting-decision"><p>Doğrulama tarihi: {{config.verified_at}} · Kaydı yayımlamak için yönetici onayı gerekir.</p>
+    {% if user.role=='admin' and user.admin_role=='super_admin' %}
+    <form method="post"><input type="hidden" name="action" value="approve_configuration"><input type="hidden" name="configuration_id" value="{{config.id}}"><button class="btn primary">Yayımlanmasını onayla</button></form>
+    {% endif %}
+  </div>
+  {% else %}
+  <p class="vehicle-lighting-approved">Yönetici onayı: {{config.approved_at}} · Doğrulama: {{config.verified_at}}</p>
+  {% endif %}
+
+  {% if user.role=='admin' and user.admin_role=='super_admin' %}
+  <form class="vehicle-lighting-reject" method="post">
+    <input type="hidden" name="action" value="reject_configuration"><input type="hidden" name="configuration_id" value="{{config.id}}">
+    <label>Reddetme nedeni<input name="reason" maxlength="1000" required></label><button class="btn ghost">Reddet ve yayından kaldır</button>
+  </form>
+  {% endif %}
+  {% if config.source_url %}<p class="vehicle-lighting-source">Kaynak: <a href="{{config.source_url}}" target="_blank" rel="noopener noreferrer">{{config.source_name or config.source_url}}</a></p>{% endif %}
+</section>
+{% else %}
+<section class="panel vehicle-lighting-empty"><p>Bu kasa için henüz aydınlatma donanımı kaydı yok. Yalnızca güvenilir kaynakla doğrulanabilecek bilgileri ekleyin.</p></section>
+{% endfor %}
+<datalist id="vehicle-bulb-types">{% for bulb in ('H1','H3','H4','H7','H8','H9','H11','H15','H16','HB3 / 9005','HB4 / 9006','D1S','D2S','D3S','D4S','D5S','D8S','W5W','P21W','PY21W','P21/5W','T10','C5W','LED (entegre)') %}<option value="{{bulb}}">{% endfor %}</datalist>
+{% endblock %}

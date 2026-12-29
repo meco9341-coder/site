@@ -1,0 +1,107 @@
+{% extends 'base.html' %}
+{% block title %}Araç Ampul Uyumluluğu · {{settings.business_name or 'Batman Far Stop Dünyası'}}{% endblock %}
+{% block content %}
+<section class="vehicle-lighting-page">
+  <header class="vehicle-lighting-heading"><p class="eyebrow">ARAÇ AYDINLATMA KATALOĞU</p><h1>Aracınıza uygun ampul ve far bilgileri</h1><p>Yalnızca kaynakla doğrulanmış ve yönetici tarafından onaylanmış kayıtlar gösterilir. Bilinmeyen bilgiler tahmin edilmez.</p></header>
+  <section class="panel vehicle-lighting-search">
+    <div class="vehicle-lighting-selectors">
+      <label>Marka<select id="light-brand"><option value="">Marka seçin</option>{% for brand in vehicle_brands %}<option value="{{brand.id}}">{{brand.name}}</option>{% endfor %}</select></label>
+      <label>Model<select id="light-model" disabled><option value="">Önce marka seçin</option></select></label>
+      <label>Üretim yılı<select id="light-year" disabled><option value="">Önce model seçin</option></select></label>
+      <label>Kasa kodu<select id="light-body" disabled><option value="">Önce yıl seçin</option></select></label>
+    </div>
+    <p id="light-error" class="vehicle-lighting-error" role="status" aria-live="polite"></p>
+  </section>
+  <section id="light-results" class="vehicle-lighting-results" aria-live="polite">
+    <p class="vehicle-lighting-empty">Bir araç seçerek doğrulanmış aydınlatma bilgilerini görüntüleyin.</p>
+  </section>
+</section>
+<script>
+(()=>{
+  const brand=document.getElementById('light-brand');
+  const model=document.getElementById('light-model');
+  const year=document.getElementById('light-year');
+  const body=document.getElementById('light-body');
+  const error=document.getElementById('light-error');
+  const results=document.getElementById('light-results');
+  const reset=(select,label)=>{select.replaceChildren(new Option(label,''));select.disabled=true};
+  const requestJson=async url=>{
+    const response=await fetch(url,{headers:{Accept:'application/json'}});
+    if(!response.ok)throw new Error('Araç bilgisi yüklenemedi (HTTP '+response.status+').');
+    return response.json();
+  };
+  const showMessage=message=>{
+    results.replaceChildren();
+    const note=document.createElement('p');note.className='vehicle-lighting-empty';note.textContent=message;results.append(note);
+  };
+  const showConfigurations=configurations=>{
+    results.replaceChildren();
+    if(!configurations.length){showMessage('Bu kasa için henüz kaynakla doğrulanmış ve yönetici onaylı aydınlatma bilgisi yok. Listelenmeyen lamba konumları bilinmiyor kabul edilmelidir.');return}
+    configurations.forEach(config=>{
+      const card=document.createElement('article');card.className='panel vehicle-lighting-result';
+      const heading=document.createElement('h2');heading.textContent=config.configuration_name;card.append(heading);
+      const type=document.createElement('p');
+      type.textContent=(config.equipment_type==='factory'?'Fabrika çıkışı':'Opsiyonel donanım')+' · '+config.headlight_technology+' · '+config.headlight_optics_label;
+      card.append(type);
+      if(config.lamps.length){
+        const list=document.createElement('dl');list.className='vehicle-lighting-lamps';
+        config.lamps.forEach(lamp=>{
+          const term=document.createElement('dt');term.textContent=lamp.position_label;
+          const detail=document.createElement('dd');detail.textContent=lamp.bulb_type+(lamp.socket_type?' · Soket '+lamp.socket_type:'');
+          list.append(term,detail);
+        });
+        card.append(list);
+      }
+      const source=document.createElement('p');source.className='vehicle-lighting-source';
+      source.textContent='Kaynak: '+(config.source_name||'Teknik kaynak')+' · Son doğrulama: '+config.verified_at+' · Yönetici onaylı';
+      const link=document.createElement('a');link.href=config.source_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Kaynağı aç';
+      source.append(' ',link);card.append(source);results.append(card);
+    });
+  };
+  brand.addEventListener('change',async()=>{
+    reset(model,'Model seçin');reset(year,'Önce model seçin');reset(body,'Önce yıl seçin');
+    error.textContent='';showMessage('Model seçin.');
+    if(!brand.value)return;
+    try{
+      const data=await requestJson(`/api/arac-aydinlatma/marka/${brand.value}/modeller`);
+      data.models.forEach(entry=>model.add(new Option(entry.name,String(entry.id))));
+      model.disabled=!data.models.length;
+      if(!data.models.length)showMessage('Bu marka için araç modeli tanımlanmamış.');
+    }catch(failure){error.textContent=failure.message}
+  });
+  model.addEventListener('change',async()=>{
+    reset(year,'Üretim yılı seçin');reset(body,'Önce yıl seçin');error.textContent='';showMessage('Üretim yılı seçin.');
+    if(!model.value)return;
+    try{
+      const data=await requestJson(`/api/arac-aydinlatma/model/${model.value}/donemler`);
+      const years=new Set();
+      data.periods.forEach(period=>{
+        const from=Number(period.year_from),to=Number(period.year_to)||new Date().getFullYear();
+        for(let value=from;value<=to;value++)years.add(value);
+      });
+      Array.from(years).sort((a,b)=>a-b).forEach(value=>year.add(new Option(String(value),String(value))));
+      year.disabled=!years.size;
+      if(!years.size)showMessage('Bu model için üretim dönemi tanımlanmamış.');
+    }catch(failure){error.textContent=failure.message}
+  });
+  year.addEventListener('change',async()=>{
+    reset(body,'Kasa seçin');error.textContent='';showMessage('Kasa seçin.');
+    if(!model.value||!year.value)return;
+    try{
+      const data=await requestJson(`/api/arac-aydinlatma/model/${model.value}/kasalar?year=${encodeURIComponent(year.value)}`);
+      data.bodies.forEach(entry=>body.add(new Option(`${entry.body_code} (${entry.year_from}–${entry.year_to||'devam ediyor'})`,String(entry.id))));
+      body.disabled=!data.bodies.length;
+      if(!data.bodies.length)showMessage('Bu yıl için kasa kodu tanımlanmamış.');
+    }catch(failure){error.textContent=failure.message}
+  });
+  body.addEventListener('change',async()=>{
+    error.textContent='';showMessage('Doğrulanmış bilgiler yükleniyor.');
+    if(!body.value)return;
+    try{
+      const data=await requestJson(`/api/arac-aydinlatma/kasa/${body.value}`);
+      showConfigurations(data.configurations);
+    }catch(failure){error.textContent=failure.message;showMessage('Bilgiler şu anda yüklenemiyor. Lütfen daha sonra tekrar deneyin.')}
+  });
+})();
+</script>
+{% endblock %}

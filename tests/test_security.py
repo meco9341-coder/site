@@ -144,9 +144,15 @@ class SecurityTests(unittest.TestCase):
 
         connection = sqlite3.connect(database_path)
         try:
-            self.assertEqual(connection.execute('PRAGMA user_version').fetchone()[0], 6)
+            self.assertEqual(connection.execute('PRAGMA user_version').fetchone()[0], 7)
             self.assertEqual(connection.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
             self.assertEqual(list(connection.execute('PRAGMA foreign_key_check')), [])
+            self.assertTrue(connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='vehicle_light_configurations'"
+            ).fetchone())
+            self.assertTrue(connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='vehicle_light_bulbs'"
+            ).fetchone())
             self.assertEqual(connection.execute('SELECT COUNT(*) FROM categories').fetchone()[0], 13)
             self.assertEqual(connection.execute('SELECT COUNT(*) FROM products').fetchone()[0], 0)
             self.assertEqual(connection.execute('SELECT COUNT(*) FROM orders').fetchone()[0], 0)

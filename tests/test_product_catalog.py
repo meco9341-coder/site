@@ -633,7 +633,7 @@ class ProductCatalogTests(unittest.TestCase):
                 self.assertEqual(tuple(product),('Legacy lamp','OLD-1','F30','Keep this description',3,'legacy.png',None))
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM product_compatibility').fetchone()[0],0)
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM product_images').fetchone()[0],0)
-                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],6)
+                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],7)
                 self.assertIn(
                     'vehicle_body_id',
                     {row['name'] for row in db.execute('PRAGMA table_info(product_compatibility)')},
@@ -659,7 +659,7 @@ class ProductCatalogTests(unittest.TestCase):
                 'FROM product_compatibility WHERE product_id=?',(product_id,),
             ).fetchone()
             self.assertEqual(tuple(fitment),('BMW','3 Serisi','F30',2012,2018,'H7',None,'verified'))
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],6)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],7)
             self.assertEqual(list(db.execute('PRAGMA foreign_key_check')),[])
 
 

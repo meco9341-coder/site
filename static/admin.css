@@ -85,6 +85,30 @@
 .vehicle-inline-form .btn{flex:0 0 auto;padding:8px 10px}
 .vehicle-catalog-section{margin:18px 0}
 .vehicle-admin-table{min-width:740px}
+.vehicle-body-actions{display:flex;align-items:center;gap:8px}
+.vehicle-body-actions .btn{min-height:34px;padding:0 10px;font-size:11px}
+.vehicle-lighting-notice{margin:14px 0 20px;border-color:#68521d;background:#211c11;color:#f3d68c}
+.vehicle-lighting-notice p{margin-bottom:0;color:#d1c08f;font-size:12px}
+.vehicle-lighting-create,.vehicle-lighting-config,.vehicle-lighting-empty{margin:16px 0}
+.vehicle-lighting-create h2,.vehicle-lighting-config h2{margin-top:0}
+.vehicle-lighting-config h3{margin:24px 0 10px;font-size:14px}
+.vehicle-lighting-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.vehicle-lighting-form label{min-width:0}
+.vehicle-lighting-form input,.vehicle-lighting-form select,.vehicle-lighting-form textarea,.vehicle-lighting-decision input,.vehicle-lighting-reject input{width:100%;min-width:0;background:#171a1d;border:1px solid #363a3e;border-radius:5px;color:#f3f4f5;padding:10px}
+.vehicle-lighting-form textarea{min-height:80px}
+.vehicle-lighting-form .wide-field{grid-column:1/-1}
+.vehicle-lighting-form .btn{justify-self:start}
+.vehicle-lighting-status{padding:6px 9px;border:1px solid #735b27;border-radius:20px;color:#f3d68c;font-size:11px;white-space:nowrap}
+.vehicle-lighting-status.status-verified{border-color:#285f3b;color:#86dfa0}
+.vehicle-lighting-status.status-rejected{border-color:#72353b;color:#ff9da5}
+.vehicle-lighting-table{min-width:500px}
+.vehicle-lighting-decision,.vehicle-lighting-reject{display:flex;align-items:end;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid #292d31}
+.vehicle-lighting-decision label,.vehicle-lighting-reject label{min-width:190px}
+.vehicle-lighting-decision p{margin:0 auto 0 0;color:#c4c9ce;font-size:12px}
+.vehicle-lighting-reject{justify-content:flex-end}
+.vehicle-lighting-approved,.vehicle-lighting-source{color:#aeb4ba;font-size:12px}
+.vehicle-lighting-source a{color:#ff5261;overflow-wrap:anywhere}
+.vehicle-lighting-empty{color:#b6bcc1}
 .compat-vehicle-selector{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
 .compat-vehicle-selector label{min-width:0}
 .compat-vehicle-selector select{width:100%;min-width:0}
@@ -96,3 +120,5 @@
 @media(max-width:760px){.compat-vehicle-selector{grid-template-columns:1fr 1fr}.vehicle-inline-form{flex-wrap:wrap}.vehicle-inline-form input,.vehicle-inline-form select{max-width:100%}}
 @media(max-width:420px){.compat-vehicle-selector{grid-template-columns:1fr}.vehicle-years{flex-direction:column;align-items:stretch}}
 @media(max-width:420px){.admin-metric-card{padding:13px;min-height:100px}.admin-metric-card strong{font-size:20px}.admin-notification{font-size:19px}}
+@media(max-width:760px){.vehicle-lighting-decision,.vehicle-lighting-reject{align-items:stretch;flex-direction:column}.vehicle-lighting-reject{align-items:stretch}.vehicle-lighting-decision label,.vehicle-lighting-reject label{min-width:0}.vehicle-lighting-form{grid-template-columns:1fr}.vehicle-lighting-form .wide-field{grid-column:auto}.vehicle-lighting-form .btn{width:100%}}
+@media(max-width:420px){.vehicle-body-actions{align-items:stretch;flex-direction:column}.vehicle-body-actions .btn{width:100%}}

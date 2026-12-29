@@ -1,0 +1,20 @@
+.vehicle-lighting-page{max-width:1050px;margin:0 auto;padding:50px 22px}
+.vehicle-lighting-heading{margin:0 0 24px}
+.vehicle-lighting-heading h1{margin:6px 0 10px;font-size:clamp(28px,5vw,42px)}
+.vehicle-lighting-heading>p:last-child{max-width:720px;color:#9ca2a8;line-height:1.6}
+.vehicle-lighting-search{margin:20px 0}
+.vehicle-lighting-selectors{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.vehicle-lighting-selectors label{min-width:0}
+.vehicle-lighting-selectors select{width:100%;min-width:0}
+.vehicle-lighting-error{min-height:18px;margin:10px 0 0;color:#ff5261;font-size:12px}
+.vehicle-lighting-results{display:grid;gap:12px}
+.vehicle-lighting-result h2{margin:0 0 8px}
+.vehicle-lighting-result>p{color:#abb1b6}
+.vehicle-lighting-lamps{display:grid;grid-template-columns:minmax(145px,.7fr) 1.3fr;gap:8px 15px;padding:16px 0;border-top:1px solid #33373b;border-bottom:1px solid #33373b}
+.vehicle-lighting-lamps dt{font-weight:700}
+.vehicle-lighting-lamps dd{margin:0;color:#c1c6ca}
+.vehicle-lighting-empty{padding:18px;border:1px dashed #484d52;border-radius:7px;color:#aeb4ba}
+.vehicle-lighting-source{color:#aeb4ba;font-size:12px;overflow-wrap:anywhere}
+.vehicle-lighting-source a{color:#ff5261}
+@media(max-width:760px){.vehicle-lighting-page{padding:28px 15px}.vehicle-lighting-selectors{grid-template-columns:1fr 1fr}}
+@media(max-width:420px){.vehicle-lighting-selectors{grid-template-columns:1fr}.vehicle-lighting-lamps{grid-template-columns:1fr;gap:4px}.vehicle-lighting-lamps dd{margin-bottom:8px}}

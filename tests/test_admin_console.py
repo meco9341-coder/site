@@ -5,6 +5,7 @@ import tempfile
 import unittest
 import struct
 import zlib
+from datetime import date
 from unittest.mock import patch
 
 os.environ['SECRET_KEY']='test-secret-key-with-at-least-32-characters'
@@ -167,6 +168,137 @@ class AdminConsoleTests(unittest.TestCase):
             'action':'add_brand','name':'No CSRF',
         })
         self.assertEqual(response.status_code,400)
+
+    def test_lighting_fitment_requires_source_verification_and_admin_approval(self):
+        token=self.token_for_admin_post()
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'add_brand','name':'Test Marka',
+        })
+        with flask_app.app_context():
+            brand_id=get_db().execute(
+                'SELECT id FROM vehicle_brands WHERE name=?',('Test Marka',)
+            ).fetchone()['id']
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'add_model','brand_id':brand_id,'name':'Test Model',
+        })
+        with flask_app.app_context():
+            model_id=get_db().execute(
+                'SELECT id FROM vehicle_models WHERE brand_id=?',(brand_id,)
+            ).fetchone()['id']
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'add_body','model_id':model_id,'body_code':'T1',
+            'production_year_from':'2020','production_year_to':'2024',
+        })
+        with flask_app.app_context():
+            body_id=get_db().execute(
+                'SELECT id FROM vehicle_bodies WHERE model_id=?',(model_id,)
+            ).fetchone()['id']
+        page=self.client.get('/admin/araclar/{}/aydinlatma'.format(body_id))
+        self.assertEqual(page.status_code,200)
+        self.assertIn(b'name="configuration_name"',page.data)
+
+        invalid_source=self.client.post(
+            '/admin/araclar/{}/aydinlatma'.format(body_id),
+            data={
+                'csrf_token':token,'action':'add_configuration','configuration_name':'HTTP kaynak',
+                'headlight_technology':'Halojen far','headlight_optics':'projector',
+                'equipment_type':'factory','source_name':'Untrusted source',
+                'source_url':'http://example.test/fitment',
+            },
+        )
+        self.assertEqual(invalid_source.status_code,400)
+        self.client.post('/admin/araclar/{}/aydinlatma'.format(body_id),data={
+            'csrf_token':token,'action':'add_configuration',
+            'configuration_name':'Fabrika halojen','headlight_technology':'Halojen far',
+            'headlight_optics':'projector','equipment_type':'factory',
+            'source_name':'Test katalog kaynağı',
+            'source_url':'https://catalog.example.test/vehicle/T1',
+            'notes':'Yönetici için iç not',
+        })
+        with flask_app.app_context():
+            config_id=get_db().execute(
+                'SELECT id FROM vehicle_light_configurations WHERE vehicle_body_id=?',(body_id,)
+            ).fetchone()['id']
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'delete_body','body_id':body_id,
+        })
+        with flask_app.app_context():
+            self.assertIsNotNone(get_db().execute(
+                'SELECT id FROM vehicle_bodies WHERE id=?',(body_id,)
+            ).fetchone())
+        self.client.post('/admin/araclar/{}/aydinlatma'.format(body_id),data={
+            'csrf_token':token,'action':'add_bulb','configuration_id':config_id,
+            'position':'low_beam','bulb_type':'H7','socket_type':'PX26d',
+        })
+        public_url='/api/arac-aydinlatma/kasa/{}'.format(body_id)
+        self.assertEqual(self.client.get(public_url).get_json()['configurations'],[])
+
+        self.client.post('/admin/araclar/{}/aydinlatma'.format(body_id),data={
+            'csrf_token':token,'action':'verify_configuration','configuration_id':config_id,
+            'verified_at':date.today().isoformat(),
+        })
+        self.assertEqual(self.client.get(public_url).get_json()['configurations'],[])
+        self.client.post('/admin/roles/create',data={
+            'csrf_token':self.token_for_admin_post(),'role_name':'Araç kataloğu yöneticisi',
+            'role_key':'vehicle_editor','permissions':['dashboard','products'],
+        })
+        self.client.post('/admin/staff/create',data={
+            'csrf_token':self.token_for_admin_post(),'name':'Araç editörü',
+            'email':'vehicle-editor@example.test','password':'StrongVehiclePassword!2026',
+            'admin_role':'vehicle_editor',
+        })
+        editor=flask_app.test_client()
+        self.login(editor,'vehicle-editor@example.test','StrongVehiclePassword!2026')
+        editor_response=editor.post(
+            '/admin/araclar/{}/aydinlatma'.format(body_id),
+            data={
+                'csrf_token':self.csrf(editor.get('/admin')),
+                'action':'approve_configuration','configuration_id':config_id,
+            },
+        )
+        self.assertEqual(editor_response.status_code,403)
+        self.client.post('/admin/araclar/{}/aydinlatma'.format(body_id),data={
+            'csrf_token':token,'action':'approve_configuration','configuration_id':config_id,
+        })
+        result=self.client.get(public_url).get_json()['configurations']
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0]['headlight_optics_label'],'Projektör mercekli')
+        self.assertEqual(result[0]['lamps'][0]['position_label'],'Kısa far')
+        self.assertEqual(result[0]['lamps'][0]['bulb_type'],'H7')
+        self.assertEqual(result[0]['source_url'],'https://catalog.example.test/vehicle/T1')
+        self.assertNotIn('notes',result[0])
+        with flask_app.app_context():
+            approval_audit=get_db().execute(
+                "SELECT action FROM admin_audit_logs WHERE entity='vehicle_light_configuration' "
+                'AND entity_id=? ORDER BY id DESC LIMIT 1',(str(config_id),)
+            ).fetchone()
+            self.assertEqual(approval_audit['action'],'vehicle_lighting_approved')
+
+        self.client.post('/admin/araclar/{}/aydinlatma'.format(body_id),data={
+            'csrf_token':token,'action':'add_bulb','configuration_id':config_id,
+            'position':'high_beam','bulb_type':'H7',
+        })
+        self.assertEqual(self.client.get(public_url).get_json()['configurations'],[])
+        self.client.post('/admin/araclar/{}/aydinlatma'.format(body_id),data={
+            'csrf_token':token,'action':'verify_configuration','configuration_id':config_id,
+            'verified_at':date.today().isoformat(),
+        })
+        self.client.post('/admin/araclar/{}/aydinlatma'.format(body_id),data={
+            'csrf_token':token,'action':'approve_configuration','configuration_id':config_id,
+        })
+
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'update_body','body_id':body_id,'model_id':model_id,
+            'body_code':'T1B','production_year_from':'2020','production_year_to':'2024',
+        })
+        self.assertEqual(self.client.get(public_url).get_json()['configurations'],[])
+        with flask_app.app_context():
+            status=get_db().execute(
+                'SELECT verification_status,verified_at,approved_at FROM vehicle_light_configurations WHERE id=?',
+                (config_id,),
+            ).fetchone()
+            self.assertEqual(tuple(status),('unverified',None,None))
+            self.assertEqual(get_db().execute('PRAGMA foreign_key_check').fetchall(),[])
 
     def test_staff_routes_require_super_admin(self):
         db_token=self.token_for_admin_post()
