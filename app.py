@@ -105,6 +105,17 @@ VEHICLE_LIGHT_TECHNOLOGIES = (
     'Halojen far','Xenon far','Bi-Xenon far','LED far','Full LED far',
     'Matrix LED far','Adaptif LED far','Bilinmiyor',
 )
+VEHICLE_BULB_TYPES = (
+    'H1','H2','H3','H4','H7','H8','H9','H10','H11','H13','H15','H16',
+    'HB1 / 9004','HB2 / 9003','HB3 / 9005','HB4 / 9006','HB5 / 9007',
+    'HIR1 / 9011','HIR2 / 9012',
+    'D1S','D1R','D2S','D2R','D3S','D3R','D4S','D4R','D5S','D8S',
+    'W3W','W5W','T10','WY5W','W16W','W21W','W21/5W','WY21W',
+    'P21W','PY21W','P21/5W','P21/4W','R5W','R10W','H6W','H21W','T4W',
+    'C5W','C10W','C21W','Festoon (uzunluk/soket varyantlı)',
+    'LED (entegre/modül)','LED retrofit (uygunluğu kaynakla doğrulanmalı)',
+    'Bilinmiyor',
+)
 VEHICLE_LIGHT_OPTICS = {
     'projector':'Projektör mercekli',
     'reflector':'Reflektörlü',
@@ -2610,6 +2621,7 @@ def render_product_form(product=None,compatibility=None,images=None):
             'SELECT * FROM categories ORDER BY sort_order,name'
         ).fetchall(),compatibility=compatibility or [],images=images or [],
         vehicle_brands=db.execute('SELECT id,name FROM vehicle_brands ORDER BY name').fetchall(),
+            bulb_types=VEHICLE_BULB_TYPES,
     )
 
 @app.route('/admin/urun/yeni')
@@ -4227,6 +4239,7 @@ def admin_vehicle_lighting(body_id):
         'admin/vehicle_lighting.html',body=body,configurations=configurations,
         bulbs_by_configuration=bulbs_by_configuration,
         light_technologies=VEHICLE_LIGHT_TECHNOLOGIES,
+        bulb_types=VEHICLE_BULB_TYPES,
         light_optics=VEHICLE_LIGHT_OPTICS,
         light_positions=VEHICLE_LIGHT_POSITIONS,
         current_date=date.today().isoformat(),
@@ -4363,6 +4376,7 @@ def vehicle_lighting_catalog():
         'vehicle_lighting.html',vehicle_brands=brands,
         light_positions=VEHICLE_LIGHT_POSITIONS,
         light_technologies=VEHICLE_LIGHT_TECHNOLOGIES,
+        bulb_types=VEHICLE_BULB_TYPES,
         light_optics=VEHICLE_LIGHT_OPTICS,
         equipment_types=VEHICLE_SUBMISSION_EQUIPMENT_TYPES,
     )
@@ -4537,6 +4551,7 @@ def admin_vehicle_fitment_submissions():
         statuses={'pending':'İncelemede','converted':'Doğrulanmamış taslağa aktarıldı','rejected':'Reddedildi'},
         selected_status=status,light_positions=VEHICLE_LIGHT_POSITIONS,
         light_technologies=VEHICLE_LIGHT_TECHNOLOGIES,
+        bulb_types=VEHICLE_BULB_TYPES,
         light_optics=VEHICLE_LIGHT_OPTICS,
         equipment_types=VEHICLE_SUBMISSION_EQUIPMENT_TYPES,
     )

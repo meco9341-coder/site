@@ -18,7 +18,7 @@
   </section>
   <section class="panel vehicle-fitment-suggestion" id="vehicle-fitment-suggestion">
     <p class="eyebrow">KATALOG EKSİĞİ</p><h2>Araç veya ampul bilgisi önerin</h2>
-    <p>Gönderilen bilgiler doğrulanmamış kullanıcı önerisi olarak saklanır. Yönetici incelemesi, kaynak doğrulaması ve ayrı yönetici onayı olmadan katalogda yayımlanmaz.</p>
+    <p>Gönderilen bilgiler doğrulanmamış kullanıcı önerisi olarak saklanır. Yönetici incelemesi, kaynak doğrulaması ve ayrı yönetici onayı olmadan katalogda yayımlanmaz. Ampul listesi yalnızca yazım önerisidir; araç uyumluluğunu doğrulamaz.</p>
     <form method="post" action="{{url_for('vehicle_lighting_catalog')}}#vehicle-fitment-suggestion" class="vehicle-fitment-form">
       <label>Marka<input name="brand_name" maxlength="100" required></label>
       <label>Model<input name="model_name" maxlength="100" required></label>
@@ -44,7 +44,7 @@
       <label class="wide-field">Açıklama / not<textarea name="notes" maxlength="2000"></textarea></label>
       <button class="btn primary wide-field" type="submit">Öneriyi incelemeye gönder</button>
     </form>
-    <datalist id="submission-bulb-types">{% for bulb in ('H1','H3','H4','H7','H8','H9','H11','H15','H16','HB3 / 9005','HB4 / 9006','D1S','D2S','D3S','D4S','D5S','D8S','W5W','P21W','PY21W','P21/5W','T10','C5W','Bilinmiyor') %}<option value="{{bulb}}">{% endfor %}</datalist>
+    <datalist id="submission-bulb-types">{% for bulb in bulb_types %}<option value="{{bulb}}">{% endfor %}</datalist>
   </section>
 </section>
 <template id="submission-lamp-template">

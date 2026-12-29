@@ -90,5 +90,5 @@
 {% else %}
 <section class="panel vehicle-lighting-empty"><p>Bu kasa için henüz aydınlatma donanımı kaydı yok. Yalnızca güvenilir kaynakla doğrulanabilecek bilgileri ekleyin.</p></section>
 {% endfor %}
-<datalist id="vehicle-bulb-types">{% for bulb in ('H1','H3','H4','H7','H8','H9','H11','H15','H16','HB3 / 9005','HB4 / 9006','D1S','D2S','D3S','D4S','D5S','D8S','W5W','P21W','PY21W','P21/5W','T10','C5W','LED (entegre)') %}<option value="{{bulb}}">{% endfor %}</datalist>
+<datalist id="vehicle-bulb-types">{% for bulb in bulb_types %}<option value="{{bulb}}">{% endfor %}</datalist>
 {% endblock %}

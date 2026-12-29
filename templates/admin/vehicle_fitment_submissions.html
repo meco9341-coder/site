@@ -41,7 +41,7 @@
           {% for lamp in lamps_by_submission[submission.id] %}
           <div class="vehicle-fitment-lamp-row">
             <label>Konum<select name="lamp_position" required>{% for key,label in light_positions.items() %}<option value="{{key}}" {% if lamp.position==key %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
-            <label>Ampul / ışık tipi<input name="lamp_type" value="{{lamp.bulb_type}}" maxlength="100" required></label>
+            <label>Ampul / ışık tipi<input name="lamp_type" list="admin-submission-bulb-types" value="{{lamp.bulb_type}}" maxlength="100" required></label>
             <label>Soket tipi<input name="lamp_socket" value="{{lamp.socket_type or ''}}" maxlength="100"></label>
             <button class="btn ghost remove-review-lamp" type="button">Kaldır</button>
           </div>
@@ -76,11 +76,12 @@
 <template id="review-lamp-template">
   <div class="vehicle-fitment-lamp-row">
     <label>Konum<select name="lamp_position" required><option value="">Seçin</option>{% for key,label in light_positions.items() %}<option value="{{key}}">{{label}}</option>{% endfor %}</select></label>
-    <label>Ampul / ışık tipi<input name="lamp_type" maxlength="100" required></label>
+    <label>Ampul / ışık tipi<input name="lamp_type" list="admin-submission-bulb-types" maxlength="100" required></label>
     <label>Soket tipi<input name="lamp_socket" maxlength="100"></label>
     <button class="btn ghost remove-review-lamp" type="button">Kaldır</button>
   </div>
 </template>
+<datalist id="admin-submission-bulb-types">{% for bulb in bulb_types %}<option value="{{bulb}}">{% endfor %}</datalist>
 <script>
 document.querySelectorAll('.vehicle-submission-edit').forEach(form=>{
   const list=form.querySelector('.review-lamp-list');

@@ -60,7 +60,7 @@
         <input name="compat_year_from" type="number" min="1900" max="2200" placeholder="Yıl başlangıcı" value="{{item.year_from or ''}}">
         <input name="compat_year_to" type="number" min="1900" max="2200" placeholder="Yıl bitişi" value="{{item.year_to or ''}}">
         <input name="compat_headlight" placeholder="Far tipi" value="{{item.headlight_type or ''}}">
-        <input name="compat_bulb" placeholder="Ampul tipi" value="{{item.bulb_type or ''}}">
+        <input name="compat_bulb" list="compat-bulb-types" placeholder="Ampul tipi" value="{{item.bulb_type or ''}}">
         <input name="compat_socket" placeholder="Soket tipi" value="{{item.socket_type or ''}}">
         <button class="btn ghost remove-compatibility" type="button">Satırı kaldır</button>
       </div>
@@ -70,7 +70,7 @@
         <input name="compat_brand" placeholder="Araç markası"><input name="compat_model" placeholder="Model">
         <input name="compat_body" placeholder="Kasa kodu"><input name="compat_year_from" type="number" min="1900" max="2200" placeholder="Yıl başlangıcı">
         <input name="compat_year_to" type="number" min="1900" max="2200" placeholder="Yıl bitişi">
-        <input name="compat_headlight" placeholder="Far tipi"><input name="compat_bulb" placeholder="Ampul tipi">
+        <input name="compat_headlight" placeholder="Far tipi"><input name="compat_bulb" list="compat-bulb-types" placeholder="Ampul tipi">
         <input name="compat_socket" placeholder="Soket tipi"><button class="btn ghost remove-compatibility" type="button">Satırı kaldır</button>
       </div>
       {% endfor %}
@@ -78,6 +78,7 @@
   </section>
   <button class="btn primary" type="submit">{{'Değişiklikleri kaydet' if product else 'Ürünü oluştur'}}</button>
 </form>
+<datalist id="compat-bulb-types">{% for bulb in bulb_types %}<option value="{{bulb}}">{% endfor %}</datalist>
 
 {% if product %}
 <section class="panel product-gallery-admin">
@@ -112,7 +113,7 @@
     <input name="compat_brand" placeholder="Araç markası"><input name="compat_model" placeholder="Model">
     <input name="compat_body" placeholder="Kasa kodu"><input name="compat_year_from" type="number" min="1900" max="2200" placeholder="Yıl başlangıcı">
     <input name="compat_year_to" type="number" min="1900" max="2200" placeholder="Yıl bitişi">
-    <input name="compat_headlight" placeholder="Far tipi"><input name="compat_bulb" placeholder="Ampul tipi">
+    <input name="compat_headlight" placeholder="Far tipi"><input name="compat_bulb" list="compat-bulb-types" placeholder="Ampul tipi">
     <input name="compat_socket" placeholder="Soket tipi"><button class="btn ghost remove-compatibility" type="button">Satırı kaldır</button>
   </div>
 </template>

@@ -71,9 +71,10 @@ class AdminConsoleTests(unittest.TestCase):
         self.assertIn('Genel Bakış'.encode(),response.data)
 
     def test_admin_console_pages_render(self):
-        for path in ('/admin/musteriler','/admin/bayiler','/admin/talepler','/admin/staff','/admin/audit','/admin/ayarlar','/admin/araclar','/bildirimler'):
+        for path in ('/admin/musteriler','/admin/bayiler','/admin/talepler','/admin/staff','/admin/audit','/admin/ayarlar','/admin/araclar','/admin/urun/yeni','/bildirimler'):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code,200)
+        self.assertIn(b'HIR2 / 9012',self.client.get('/admin/urun/yeni').data)
 
     def test_vehicle_catalog_crud_allows_two_bodies_in_same_production_year(self):
         token=self.token_for_admin_post()
@@ -196,6 +197,7 @@ class AdminConsoleTests(unittest.TestCase):
         page=self.client.get('/admin/araclar/{}/aydinlatma'.format(body_id))
         self.assertEqual(page.status_code,200)
         self.assertIn(b'name="configuration_name"',page.data)
+        self.assertIn(b'D4R',page.data)
 
         invalid_source=self.client.post(
             '/admin/araclar/{}/aydinlatma'.format(body_id),
@@ -304,6 +306,8 @@ class AdminConsoleTests(unittest.TestCase):
         guest=flask_app.test_client()
         public_page=guest.get('/arac-aydinlatma')
         self.assertEqual(public_page.status_code,200)
+        self.assertIn(b'HB5 / 9007',public_page.data)
+        self.assertIn('uyumluluğunu doğrulamaz'.encode(),public_page.data)
         form_data={
             'brand_name':'Suggestion Marka','model_name':'Suggestion Model',
             'production_year':'2015','body_code':'SUG-1',
