@@ -109,6 +109,28 @@
 .vehicle-lighting-approved,.vehicle-lighting-source{color:#aeb4ba;font-size:12px}
 .vehicle-lighting-source a{color:#ff5261;overflow-wrap:anywhere}
 .vehicle-lighting-empty{color:#b6bcc1}
+.vehicle-submission-filter,.vehicle-submission-actions,.vehicle-submission-reject{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.vehicle-submission-filter{margin:18px 0}
+.vehicle-submission-filter select,.vehicle-submission-fields input,.vehicle-submission-fields select,.vehicle-submission-fields textarea,.vehicle-submission-reject input{width:100%;min-width:0;background:#171a1d;border:1px solid #363a3e;border-radius:5px;color:#f3f4f5;padding:10px}
+.vehicle-submission-filter select{min-width:200px}
+.vehicle-submission-card{margin:15px 0}
+.vehicle-submission-card h2{margin:0;font-size:17px}
+.vehicle-submission-match{color:#9ee1b1;font-size:12px}
+.vehicle-submission-no-match{color:#f3cb72;font-size:12px}
+.vehicle-submission-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.vehicle-submission-fields .wide-field{grid-column:1/-1}
+.vehicle-submission-fields textarea{min-height:76px}
+.vehicle-submission-actions{margin:14px 0}
+.vehicle-submission-reject{padding-top:12px;border-top:1px solid #292d31}
+.vehicle-submission-reject label{flex:1;min-width:200px}
+.vehicle-submission-readonly{color:#b6bcc1;font-size:12px}
+.vehicle-submission-readonly a{color:#ff5261}
+.vehicle-submission-empty{color:#aeb4ba}
+.vehicle-fitment-lamp-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.vehicle-fitment-lamp-row{display:grid;grid-template-columns:1fr 1.2fr 1fr auto;align-items:end;gap:8px;padding:10px 0;border-top:1px solid #292d31}
+.vehicle-fitment-lamp-row label{min-width:0}
+.vehicle-fitment-lamp-row input,.vehicle-fitment-lamp-row select{width:100%;min-width:0}
+.vehicle-fitment-lamp-row .btn{min-height:38px;padding:0 10px}
 .compat-vehicle-selector{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
 .compat-vehicle-selector label{min-width:0}
 .compat-vehicle-selector select{width:100%;min-width:0}
@@ -121,4 +143,6 @@
 @media(max-width:420px){.compat-vehicle-selector{grid-template-columns:1fr}.vehicle-years{flex-direction:column;align-items:stretch}}
 @media(max-width:420px){.admin-metric-card{padding:13px;min-height:100px}.admin-metric-card strong{font-size:20px}.admin-notification{font-size:19px}}
 @media(max-width:760px){.vehicle-lighting-decision,.vehicle-lighting-reject{align-items:stretch;flex-direction:column}.vehicle-lighting-reject{align-items:stretch}.vehicle-lighting-decision label,.vehicle-lighting-reject label{min-width:0}.vehicle-lighting-form{grid-template-columns:1fr}.vehicle-lighting-form .wide-field{grid-column:auto}.vehicle-lighting-form .btn{width:100%}}
+@media(max-width:760px){.vehicle-submission-fields{grid-template-columns:1fr 1fr}.vehicle-submission-fields .wide-field{grid-column:1/-1}.vehicle-fitment-lamp-row{grid-template-columns:1fr 1fr}.vehicle-fitment-lamp-heading .btn{min-width:140px}}
 @media(max-width:420px){.vehicle-body-actions{align-items:stretch;flex-direction:column}.vehicle-body-actions .btn{width:100%}}
+@media(max-width:420px){.vehicle-submission-fields{grid-template-columns:1fr}.vehicle-submission-fields .wide-field{grid-column:auto}.vehicle-submission-actions{align-items:stretch;flex-direction:column}.vehicle-submission-actions .btn{width:100%}.vehicle-fitment-lamp-heading{align-items:stretch;flex-direction:column}.vehicle-fitment-lamp-row{grid-template-columns:1fr}}

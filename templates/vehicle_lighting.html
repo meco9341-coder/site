@@ -3,6 +3,7 @@
 {% block content %}
 <section class="vehicle-lighting-page">
   <header class="vehicle-lighting-heading"><p class="eyebrow">ARAÇ AYDINLATMA KATALOĞU</p><h1>Aracınıza uygun ampul ve far bilgileri</h1><p>Yalnızca kaynakla doğrulanmış ve yönetici tarafından onaylanmış kayıtlar gösterilir. Bilinmeyen bilgiler tahmin edilmez.</p></header>
+  <p><a class="btn outline" href="#vehicle-fitment-suggestion">Araç / ampul bilgisi öner</a></p>
   <section class="panel vehicle-lighting-search">
     <div class="vehicle-lighting-selectors">
       <label>Marka<select id="light-brand"><option value="">Marka seçin</option>{% for brand in vehicle_brands %}<option value="{{brand.id}}">{{brand.name}}</option>{% endfor %}</select></label>
@@ -15,7 +16,45 @@
   <section id="light-results" class="vehicle-lighting-results" aria-live="polite">
     <p class="vehicle-lighting-empty">Bir araç seçerek doğrulanmış aydınlatma bilgilerini görüntüleyin.</p>
   </section>
+  <section class="panel vehicle-fitment-suggestion" id="vehicle-fitment-suggestion">
+    <p class="eyebrow">KATALOG EKSİĞİ</p><h2>Araç veya ampul bilgisi önerin</h2>
+    <p>Gönderilen bilgiler doğrulanmamış kullanıcı önerisi olarak saklanır. Yönetici incelemesi, kaynak doğrulaması ve ayrı yönetici onayı olmadan katalogda yayımlanmaz.</p>
+    <form method="post" action="{{url_for('vehicle_lighting_catalog')}}#vehicle-fitment-suggestion" class="vehicle-fitment-form">
+      <label>Marka<input name="brand_name" maxlength="100" required></label>
+      <label>Model<input name="model_name" maxlength="100" required></label>
+      <label>Üretim yılı<input name="production_year" type="number" min="1900" max="2200" required></label>
+      <label>Kasa kodu<input name="body_code" maxlength="100" required></label>
+      <label>Donanım seçeneği<input name="configuration_name" maxlength="120" placeholder="Bilinmiyorsa bunu belirtin" required></label>
+      <label>Far teknolojisi<select name="headlight_technology" required>{% for technology in light_technologies %}<option value="{{technology}}" {% if technology=='Bilinmiyor' %}selected{% endif %}>{{technology}}</option>{% endfor %}</select></label>
+      <label>Optik yapı<select name="headlight_optics" required>{% for key,label in light_optics.items() %}<option value="{{key}}" {% if key=='unknown' %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+      <label>Donanım tipi<select name="equipment_type" required>{% for key,label in equipment_types.items() %}<option value="{{key}}" {% if key=='unknown' %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+      <label>Bilgi kaynağı (isteğe bağlı)<input name="source_name" maxlength="200" placeholder="Üretici veya ampul kataloğu"></label>
+      <label class="wide-field">Kaynak adresi (HTTPS, isteğe bağlı)<input type="url" name="source_url" maxlength="2000" placeholder="https://…" pattern="https://.*"></label>
+      <div class="wide-field">
+        <div class="vehicle-fitment-lamp-heading"><strong>Lamba konumları</strong><button class="btn outline" type="button" id="add-submission-lamp">Konum ekle</button></div>
+        <div id="submission-lamps">
+          <div class="vehicle-fitment-lamp-row">
+            <label>Konum<select name="lamp_position" required><option value="">Seçin</option>{% for key,label in light_positions.items() %}<option value="{{key}}">{{label}}</option>{% endfor %}</select></label>
+            <label>Ampul / ışık tipi<input name="lamp_type" list="submission-bulb-types" maxlength="100" placeholder="Örn. H7 veya bilinmiyor" required></label>
+            <label>Soket tipi<input name="lamp_socket" maxlength="100" placeholder="Bilinmiyorsa boş bırakın"></label>
+            <button class="btn ghost remove-submission-lamp" type="button">Kaldır</button>
+          </div>
+        </div>
+      </div>
+      <label class="wide-field">Açıklama / not<textarea name="notes" maxlength="2000"></textarea></label>
+      <button class="btn primary wide-field" type="submit">Öneriyi incelemeye gönder</button>
+    </form>
+    <datalist id="submission-bulb-types">{% for bulb in ('H1','H3','H4','H7','H8','H9','H11','H15','H16','HB3 / 9005','HB4 / 9006','D1S','D2S','D3S','D4S','D5S','D8S','W5W','P21W','PY21W','P21/5W','T10','C5W','Bilinmiyor') %}<option value="{{bulb}}">{% endfor %}</datalist>
+  </section>
 </section>
+<template id="submission-lamp-template">
+  <div class="vehicle-fitment-lamp-row">
+    <label>Konum<select name="lamp_position" required><option value="">Seçin</option>{% for key,label in light_positions.items() %}<option value="{{key}}">{{label}}</option>{% endfor %}</select></label>
+    <label>Ampul / ışık tipi<input name="lamp_type" list="submission-bulb-types" maxlength="100" placeholder="Örn. H7 veya bilinmiyor" required></label>
+    <label>Soket tipi<input name="lamp_socket" maxlength="100" placeholder="Bilinmiyorsa boş bırakın"></label>
+    <button class="btn ghost remove-submission-lamp" type="button">Kaldır</button>
+  </div>
+</template>
 <script>
 (()=>{
   const brand=document.getElementById('light-brand');
@@ -24,6 +63,8 @@
   const body=document.getElementById('light-body');
   const error=document.getElementById('light-error');
   const results=document.getElementById('light-results');
+  const submissionLamps=document.getElementById('submission-lamps');
+  const submissionLampTemplate=document.getElementById('submission-lamp-template');
   const reset=(select,label)=>{select.replaceChildren(new Option(label,''));select.disabled=true};
   const requestJson=async url=>{
     const response=await fetch(url,{headers:{Accept:'application/json'}});
@@ -101,6 +142,20 @@
       const data=await requestJson(`/api/arac-aydinlatma/kasa/${body.value}`);
       showConfigurations(data.configurations);
     }catch(failure){error.textContent=failure.message;showMessage('Bilgiler şu anda yüklenemiyor. Lütfen daha sonra tekrar deneyin.')}
+  });
+  document.getElementById('add-submission-lamp').addEventListener('click',()=>{
+    submissionLamps.append(submissionLampTemplate.content.cloneNode(true));
+  });
+  submissionLamps.addEventListener('click',event=>{
+    const button=event.target.closest('.remove-submission-lamp');
+    if(!button)return;
+    const rows=submissionLamps.querySelectorAll('.vehicle-fitment-lamp-row');
+    if(rows.length===1){
+      rows[0].querySelectorAll('input').forEach(input=>input.value='');
+      rows[0].querySelector('select').value='';
+    }else{
+      button.closest('.vehicle-fitment-lamp-row').remove();
+    }
   });
 })();
 </script>

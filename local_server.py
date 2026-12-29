@@ -75,7 +75,7 @@ def verify_database(path=DB_PATH):
         if foreign_key_errors:
             raise RuntimeError('SQLite foreign-key check found existing violations.')
         version = connection.execute('PRAGMA user_version').fetchone()[0]
-        if version > 7:
+        if version > 8:
             raise RuntimeError('Database schema version {} is newer than this application supports.'.format(version))
         counts = table_counts(connection)
         return version, counts
@@ -106,8 +106,8 @@ def verify_new_database(path, expected_categories):
         if foreign_key_errors:
             raise RuntimeError('New database foreign-key check found violations.')
         version = connection.execute('PRAGMA user_version').fetchone()[0]
-        if version != 7:
-            raise RuntimeError('New database migrations stopped at schema version {} instead of 7.'.format(version))
+        if version != 8:
+            raise RuntimeError('New database migrations stopped at schema version {} instead of 8.'.format(version))
 
         tables = {
             row[0] for row in connection.execute(
@@ -120,6 +120,7 @@ def verify_new_database(path, expected_categories):
             'admin_roles', 'admin_audit_logs', 'repair_status_history',
             'vehicle_brands', 'vehicle_models', 'vehicle_bodies',
             'vehicle_light_configurations', 'vehicle_light_bulbs',
+            'vehicle_fitment_submissions', 'vehicle_fitment_submission_lamps',
         }
         missing = sorted(required_tables - tables)
         if missing:

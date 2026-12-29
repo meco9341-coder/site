@@ -1,0 +1,102 @@
+{% extends 'admin/base.html' %}
+{% block title %}Araç Bilgisi Önerileri{% endblock %}
+{% block content %}
+<div class="admin-page-heading">
+  <div><p class="admin-eyebrow">KULLANICI GÖNDERİLERİ</p><h1>Araç bilgisi önerileri</h1><p>Öneriler doğrulanmış kataloğa otomatik eklenmez. Kabul, yalnızca ayrı doğrulama ve onaya tabi bir taslak oluşturur.</p></div>
+  <a class="btn outline" href="/admin/araclar">Araç kataloğu</a>
+</div>
+<form class="vehicle-submission-filter" method="get">
+  <label>Durum<select name="status"><option value="pending" {% if selected_status=='pending' %}selected{% endif %}>İncelemede</option><option value="converted" {% if selected_status=='converted' %}selected{% endif %}>Taslağa aktarılan</option><option value="rejected" {% if selected_status=='rejected' %}selected{% endif %}>Reddedilen</option><option value="all" {% if selected_status=='all' %}selected{% endif %}>Tümü</option></select></label>
+  <button class="btn outline">Filtrele</button>
+</form>
+{% for submission in submissions %}
+<article class="panel vehicle-submission-card">
+  <div class="admin-section-heading">
+    <div><p class="admin-eyebrow">ÖNERİ #{{submission.id}} · {{submission.created_at}}</p><h2>{{submission.brand_name}} {{submission.model_name}} · {{submission.body_code}} · {{submission.production_year}}</h2></div>
+    <span class="vehicle-lighting-status {% if submission.status=='converted' %}status-verified{% elif submission.status=='rejected' %}status-rejected{% endif %}">{{statuses[submission.status]}}</span>
+  </div>
+  {% if submission.status=='pending' %}
+  {% set matching=matching_by_submission[submission.id] %}
+  {% if matching %}
+  <p class="vehicle-submission-match">Eşleşen araç kataloğu: {{matching[0].brand_name}} · {{matching[0].model_name}} · {{matching[0].body_code}} ({{matching[0].production_year_from}}–{{matching[0].production_year_to or 'devam ediyor'}})</p>
+  {% else %}
+  <p class="vehicle-submission-no-match">Bu marka, model, yıl ve kasa için tam katalog eşleşmesi bulunamadı. Önce araç kataloğuna kayıt ekleyin.</p>
+  {% endif %}
+  <form class="vehicle-submission-edit" method="post">
+    <input type="hidden" name="submission_id" value="{{submission.id}}">
+    <div class="vehicle-submission-fields">
+      <label>Marka<input name="brand_name" value="{{submission.brand_name}}" maxlength="100" required></label>
+      <label>Model<input name="model_name" value="{{submission.model_name}}" maxlength="100" required></label>
+      <label>Üretim yılı<input name="production_year" type="number" min="1900" max="2200" value="{{submission.production_year}}" required></label>
+      <label>Kasa kodu<input name="body_code" value="{{submission.body_code}}" maxlength="100" required></label>
+      <label>Donanım seçeneği<input name="configuration_name" value="{{submission.configuration_name}}" maxlength="120" required></label>
+      <label>Far teknolojisi<select name="headlight_technology" required>{% for technology in light_technologies %}<option value="{{technology}}" {% if submission.headlight_technology==technology %}selected{% endif %}>{{technology}}</option>{% endfor %}</select></label>
+      <label>Optik yapı<select name="headlight_optics" required>{% for key,label in light_optics.items() %}<option value="{{key}}" {% if submission.headlight_optics==key %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+      <label>Donanım tipi<select name="equipment_type" required>{% for key,label in equipment_types.items() %}<option value="{{key}}" {% if submission.equipment_type==key %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+      <label>Bilgi kaynağı<input name="source_name" value="{{submission.source_name or ''}}" maxlength="200"></label>
+      <label class="wide-field">Kaynak adresi (HTTPS)<input type="url" name="source_url" value="{{submission.source_url or ''}}" maxlength="2000" placeholder="https://…" pattern="https://.*"></label>
+      <div class="wide-field">
+        <div class="vehicle-fitment-lamp-heading"><strong>Lamba konumları</strong><button class="btn outline add-review-lamp" type="button">Konum ekle</button></div>
+        <div class="review-lamp-list">
+          {% for lamp in lamps_by_submission[submission.id] %}
+          <div class="vehicle-fitment-lamp-row">
+            <label>Konum<select name="lamp_position" required>{% for key,label in light_positions.items() %}<option value="{{key}}" {% if lamp.position==key %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+            <label>Ampul / ışık tipi<input name="lamp_type" value="{{lamp.bulb_type}}" maxlength="100" required></label>
+            <label>Soket tipi<input name="lamp_socket" value="{{lamp.socket_type or ''}}" maxlength="100"></label>
+            <button class="btn ghost remove-review-lamp" type="button">Kaldır</button>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      <label class="wide-field">Açıklama / not<textarea name="notes" maxlength="2000">{{submission.notes or ''}}</textarea></label>
+    </div>
+    <div class="vehicle-submission-actions">
+      <button class="btn outline" name="action" value="save">Düzenlemeyi kaydet</button>
+      <button class="btn primary" name="action" value="convert">Doğrulanmamış taslak olarak kataloğa aktar</button>
+    </div>
+  </form>
+  <form class="vehicle-submission-reject" method="post">
+    <input type="hidden" name="submission_id" value="{{submission.id}}">
+    <label>Reddetme nedeni<input name="rejection_reason" maxlength="1000" required></label>
+    <button class="btn ghost" name="action" value="reject" formnovalidate>Reddet ve geçmişte koru</button>
+  </form>
+  {% else %}
+  <div class="vehicle-submission-readonly">
+    <p>{{submission.configuration_name}} · {{submission.headlight_technology}} · {{light_optics[submission.headlight_optics]}} · {{equipment_types[submission.equipment_type]}}</p>
+    <ul>{% for lamp in lamps_by_submission[submission.id] %}<li>{{light_positions[lamp.position]}}: {{lamp.bulb_type}}{% if lamp.socket_type %} · {{lamp.socket_type}}{% endif %}</li>{% endfor %}</ul>
+    {% if submission.source_url %}<p>Gönderilen kaynak: <a href="{{submission.source_url}}" target="_blank" rel="noopener noreferrer">{{submission.source_name or submission.source_url}}</a></p>{% endif %}
+    {% if submission.rejection_reason %}<p>Reddetme nedeni: {{submission.rejection_reason}}</p>{% endif %}
+    {% if submission.resulting_body_id %}<a href="{{url_for('admin_vehicle_lighting',body_id=submission.resulting_body_id)}}">Doğrulanmamış katalog taslağını incele</a>{% endif %}
+  </div>
+  {% endif %}
+</article>
+{% else %}
+<section class="panel vehicle-submission-empty"><p>Bu filtrede araç önerisi bulunamadı.</p></section>
+{% endfor %}
+<template id="review-lamp-template">
+  <div class="vehicle-fitment-lamp-row">
+    <label>Konum<select name="lamp_position" required><option value="">Seçin</option>{% for key,label in light_positions.items() %}<option value="{{key}}">{{label}}</option>{% endfor %}</select></label>
+    <label>Ampul / ışık tipi<input name="lamp_type" maxlength="100" required></label>
+    <label>Soket tipi<input name="lamp_socket" maxlength="100"></label>
+    <button class="btn ghost remove-review-lamp" type="button">Kaldır</button>
+  </div>
+</template>
+<script>
+document.querySelectorAll('.vehicle-submission-edit').forEach(form=>{
+  const list=form.querySelector('.review-lamp-list');
+  const template=document.getElementById('review-lamp-template');
+  form.querySelector('.add-review-lamp').addEventListener('click',()=>list.append(template.content.cloneNode(true)));
+  list.addEventListener('click',event=>{
+    const button=event.target.closest('.remove-review-lamp');
+    if(!button)return;
+    const rows=list.querySelectorAll('.vehicle-fitment-lamp-row');
+    if(rows.length===1){
+      rows[0].querySelector('select').value='';
+      rows[0].querySelectorAll('input').forEach(input=>input.value='');
+    }else{
+      button.closest('.vehicle-fitment-lamp-row').remove();
+    }
+  });
+});
+</script>
+{% endblock %}

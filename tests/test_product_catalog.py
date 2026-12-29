@@ -633,7 +633,7 @@ class ProductCatalogTests(unittest.TestCase):
                 self.assertEqual(tuple(product),('Legacy lamp','OLD-1','F30','Keep this description',3,'legacy.png',None))
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM product_compatibility').fetchone()[0],0)
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM product_images').fetchone()[0],0)
-                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],7)
+                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],8)
                 self.assertIn(
                     'vehicle_body_id',
                     {row['name'] for row in db.execute('PRAGMA table_info(product_compatibility)')},
@@ -659,7 +659,54 @@ class ProductCatalogTests(unittest.TestCase):
                 'FROM product_compatibility WHERE product_id=?',(product_id,),
             ).fetchone()
             self.assertEqual(tuple(fitment),('BMW','3 Serisi','F30',2012,2018,'H7',None,'verified'))
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],7)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],8)
+            self.assertEqual(list(db.execute('PRAGMA foreign_key_check')),[])
+
+    def test_fitment_submission_migration_preserves_existing_lighting_records(self):
+        with flask_app.app_context():
+            db=get_db()
+            brand_id=db.execute(
+                'INSERT INTO vehicle_brands(name,name_key) VALUES (?,?)',
+                ('Migration Make','migration make'),
+            ).lastrowid
+            model_id=db.execute(
+                'INSERT INTO vehicle_models(brand_id,name,name_key) VALUES (?,?,?)',
+                (brand_id,'Migration Model','migration model'),
+            ).lastrowid
+            body_id=db.execute(
+                'INSERT INTO vehicle_bodies(model_id,body_code,body_code_key,production_year_from,production_year_to) '
+                'VALUES (?,?,?,?,?)',(model_id,'M1','m1',2010,2015),
+            ).lastrowid
+            config_id=db.execute(
+                'INSERT INTO vehicle_light_configurations('
+                'vehicle_body_id,configuration_name,configuration_key,headlight_technology,'
+                'headlight_optics,equipment_type) VALUES (?,?,?,?,?,?)',
+                (body_id,'Factory halogen','factory halogen','Halojen far','unknown','factory'),
+            ).lastrowid
+            db.execute(
+                'INSERT INTO vehicle_light_bulbs(configuration_id,position,bulb_type) VALUES (?,?,?)',
+                (config_id,'low_beam','H7'),
+            )
+            db.execute('PRAGMA user_version = 7')
+            db.commit()
+        with flask_app.app_context():
+            init_db()
+            db=get_db()
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],8)
+            self.assertEqual(
+                tuple(db.execute(
+                    'SELECT configuration_name,verification_status FROM vehicle_light_configurations WHERE id=?',
+                    (config_id,),
+                ).fetchone()),
+                ('Factory halogen','unverified'),
+            )
+            self.assertEqual(
+                tuple(db.execute(
+                    'SELECT position,bulb_type FROM vehicle_light_bulbs WHERE configuration_id=?',
+                    (config_id,),
+                ).fetchone()),
+                ('low_beam','H7'),
+            )
             self.assertEqual(list(db.execute('PRAGMA foreign_key_check')),[])
 
 

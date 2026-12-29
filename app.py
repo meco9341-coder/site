@@ -96,7 +96,7 @@ PAYMENT_STATUS_LABELS = {
 }
 VEHICLE_LIGHT_TECHNOLOGIES = (
     'Halojen far','Xenon far','Bi-Xenon far','LED far','Full LED far',
-    'Matrix LED far','Adaptif LED far',
+    'Matrix LED far','Adaptif LED far','Bilinmiyor',
 )
 VEHICLE_LIGHT_OPTICS = {
     'projector':'Projektör mercekli',
@@ -117,6 +117,11 @@ VEHICLE_LIGHT_POSITIONS = {
     'reverse':'Geri vites lambası',
     'rear_fog':'Arka sis lambası',
     'other':'Diğer',
+}
+VEHICLE_SUBMISSION_EQUIPMENT_TYPES = {
+    'factory':'Fabrika çıkışı',
+    'optional':'Opsiyonel donanım',
+    'unknown':'Bilinmiyor',
 }
 INVENTORY_STATUS_LABELS = {
     'legacy': 'Eski sipariş (stok hareketi yok)',
@@ -241,6 +246,7 @@ def init_db():
     migrate_site_settings(db)
     migrate_vehicle_catalog(db)
     migrate_vehicle_lighting(db)
+    migrate_vehicle_fitment_submissions(db)
 
 def migrate_order_inventory(db):
     if db.execute('PRAGMA user_version').fetchone()[0] >= 2:
@@ -729,6 +735,69 @@ def migrate_vehicle_lighting(db):
             'ON vehicle_light_configurations(vehicle_body_id,verification_status,approved_at)'
         )
         db.execute('PRAGMA user_version = 7')
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+def migrate_vehicle_fitment_submissions(db):
+    if db.execute('PRAGMA user_version').fetchone()[0] >= 8:
+        return
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        db.execute('''
+            CREATE TABLE IF NOT EXISTS vehicle_fitment_submissions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                submitter_user_id INTEGER,
+                brand_name TEXT NOT NULL,
+                model_name TEXT NOT NULL,
+                production_year INTEGER NOT NULL
+                    CHECK(production_year BETWEEN 1900 AND 2200),
+                body_code TEXT NOT NULL,
+                configuration_name TEXT NOT NULL,
+                headlight_technology TEXT NOT NULL,
+                headlight_optics TEXT NOT NULL
+                    CHECK(headlight_optics IN ('projector','reflector','other','unknown')),
+                equipment_type TEXT NOT NULL
+                    CHECK(equipment_type IN ('factory','optional','unknown')),
+                source_name TEXT,
+                source_url TEXT,
+                notes TEXT,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending','converted','rejected')),
+                reviewed_by INTEGER,
+                reviewed_at TEXT,
+                resulting_configuration_id INTEGER,
+                rejection_reason TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(submitter_user_id) REFERENCES users(id) ON DELETE SET NULL,
+                FOREIGN KEY(reviewed_by) REFERENCES users(id) ON DELETE SET NULL,
+                FOREIGN KEY(resulting_configuration_id)
+                    REFERENCES vehicle_light_configurations(id) ON DELETE SET NULL
+            )
+        ''')
+        db.execute('''
+            CREATE TABLE IF NOT EXISTS vehicle_fitment_submission_lamps (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                submission_id INTEGER NOT NULL,
+                position TEXT NOT NULL CHECK(position IN (
+                    'low_beam','high_beam','fog','parking','turn_signal',
+                    'daytime_running','rear_brake','rear_tail','rear_turn_signal',
+                    'reverse','rear_fog','other'
+                )),
+                bulb_type TEXT NOT NULL,
+                socket_type TEXT,
+                UNIQUE(submission_id,position),
+                FOREIGN KEY(submission_id)
+                    REFERENCES vehicle_fitment_submissions(id) ON DELETE CASCADE
+            )
+        ''')
+        db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_vehicle_fitment_submissions_status '
+            'ON vehicle_fitment_submissions(status,created_at DESC)'
+        )
+        db.execute('PRAGMA user_version = 8')
         db.commit()
     except Exception:
         db.rollback()
@@ -3385,7 +3454,7 @@ def vehicle_bodies_for_model_year(model_id):
     ).fetchall()
     return jsonify(bodies=[dict(body) for body in bodies])
 
-def vehicle_light_source(source_name,source_url,allow_missing=False):
+def vehicle_light_source(source_name,source_url,allow_missing=False,allow_partial=False):
     source_name=(source_name or '').strip()
     source_url=(source_url or '').strip()
     if not source_name and not source_url and allow_missing:
@@ -3394,14 +3463,19 @@ def vehicle_light_source(source_name,source_url,allow_missing=False):
         char.isspace() or ord(char)<32 for char in source_url
     ):
         abort(400)
-    try:
-        parsed=urlparse(source_url)
-    except ValueError:
-        abort(400)
-    if (
-        not source_name or not source_url or parsed.scheme!='https'
-        or not parsed.hostname or parsed.username or parsed.password
-    ):
+    if source_url:
+        try:
+            parsed=urlparse(source_url)
+        except ValueError:
+            abort(400)
+        if (
+            parsed.scheme!='https' or not parsed.hostname
+            or parsed.username or parsed.password
+        ):
+            abort(400)
+    if not source_name or not source_url:
+        if allow_partial:
+            return source_name or None,source_url or None
         abort(400)
     return source_name,source_url
 
@@ -3474,7 +3548,8 @@ def admin_vehicle_lighting(body_id):
                 ):
                     abort(400)
                 source_name,source_url=vehicle_light_source(
-                    request.form.get('source_name'),request.form.get('source_url'),allow_missing=True,
+                    request.form.get('source_name'),request.form.get('source_url'),
+                    allow_missing=True,allow_partial=True,
                 )
                 notes=request.form.get('notes','').strip()
                 if len(notes)>2000:
@@ -3514,7 +3589,8 @@ def admin_vehicle_lighting(body_id):
                 ):
                     abort(400)
                 source_name,source_url=vehicle_light_source(
-                    request.form.get('source_name'),request.form.get('source_url'),allow_missing=True,
+                    request.form.get('source_name'),request.form.get('source_url'),
+                    allow_missing=True,allow_partial=True,
                 )
                 notes=request.form.get('notes','').strip()
                 if len(notes)>2000:
@@ -3680,8 +3756,128 @@ def admin_vehicle_lighting(body_id):
         current_date=date.today().isoformat(),
     )
 
-@app.route('/arac-aydinlatma')
+def vehicle_fitment_submission_form_data():
+    brand_name=request.form.get('brand_name','').strip()
+    model_name=request.form.get('model_name','').strip()
+    body_code=request.form.get('body_code','').strip()
+    configuration_name=request.form.get('configuration_name','').strip()
+    technology=request.form.get('headlight_technology','')
+    optics=request.form.get('headlight_optics','')
+    equipment_type=request.form.get('equipment_type','')
+    try:
+        production_year=int(request.form.get('production_year',''))
+    except ValueError:
+        abort(400)
+    if (
+        not brand_name or len(brand_name)>100
+        or not model_name or len(model_name)>100
+        or not body_code or len(body_code)>100
+        or not configuration_name or len(configuration_name)>120
+        or not 1900<=production_year<=2200
+        or technology not in VEHICLE_LIGHT_TECHNOLOGIES
+        or optics not in VEHICLE_LIGHT_OPTICS
+        or equipment_type not in VEHICLE_SUBMISSION_EQUIPMENT_TYPES
+    ):
+        abort(400)
+    source_name,source_url=vehicle_light_source(
+        request.form.get('source_name'),request.form.get('source_url'),
+        allow_missing=True,allow_partial=True,
+    )
+    notes=request.form.get('notes','').strip()
+    if len(notes)>2000:
+        abort(400)
+    positions=request.form.getlist('lamp_position')
+    bulb_types=request.form.getlist('lamp_type')
+    socket_types=request.form.getlist('lamp_socket')
+    row_count=max(len(positions),len(bulb_types),len(socket_types))
+    if row_count>len(VEHICLE_LIGHT_POSITIONS):
+        abort(400)
+    lamps=[]
+    seen_positions=set()
+    for index in range(row_count):
+        position=positions[index].strip() if index<len(positions) else ''
+        bulb_type=bulb_types[index].strip() if index<len(bulb_types) else ''
+        socket_type=socket_types[index].strip() if index<len(socket_types) else ''
+        if not position and not bulb_type and not socket_type:
+            continue
+        if (
+            position not in VEHICLE_LIGHT_POSITIONS or not bulb_type
+            or len(bulb_type)>100 or len(socket_type)>100
+            or position in seen_positions
+        ):
+            abort(400)
+        seen_positions.add(position)
+        lamps.append({
+            'position':position,'bulb_type':bulb_type,'socket_type':socket_type or None,
+        })
+    if not lamps:
+        abort(400)
+    return {
+        'brand_name':brand_name,'model_name':model_name,
+        'production_year':production_year,'body_code':body_code,
+        'configuration_name':configuration_name,'headlight_technology':technology,
+        'headlight_optics':optics,'equipment_type':equipment_type,
+        'source_name':source_name,'source_url':source_url,
+        'notes':notes or None,'lamps':lamps,
+    }
+
+def matching_vehicle_bodies(db,submission):
+    return db.execute(
+        'SELECT vb.id,vb.body_code,vb.production_year_from,vb.production_year_to,'
+        'vm.name model_name,vbr.name brand_name FROM vehicle_bodies vb '
+        'JOIN vehicle_models vm ON vm.id=vb.model_id '
+        'JOIN vehicle_brands vbr ON vbr.id=vm.brand_id '
+        'WHERE vbr.name_key=? AND vm.name_key=? AND vb.body_code_key=? '
+        'AND vb.production_year_from<=? '
+        'AND (vb.production_year_to IS NULL OR vb.production_year_to>=?)',
+        (
+            vehicle_catalog_key(submission['brand_name']),
+            vehicle_catalog_key(submission['model_name']),
+            vehicle_catalog_key(submission['body_code']),
+            submission['production_year'],submission['production_year'],
+        ),
+    ).fetchall()
+
+@app.route('/arac-aydinlatma',methods=['GET','POST'])
 def vehicle_lighting_catalog():
+    if request.method=='POST':
+        submission=vehicle_fitment_submission_form_data()
+        db=get_db()
+        user=current_user()
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            cursor=db.execute(
+                'INSERT INTO vehicle_fitment_submissions('
+                'submitter_user_id,brand_name,model_name,production_year,body_code,'
+                'configuration_name,headlight_technology,headlight_optics,equipment_type,'
+                'source_name,source_url,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                (
+                    user['id'] if user else None,submission['brand_name'],submission['model_name'],
+                    submission['production_year'],submission['body_code'],
+                    submission['configuration_name'],submission['headlight_technology'],
+                    submission['headlight_optics'],submission['equipment_type'],
+                    submission['source_name'],submission['source_url'],submission['notes'],
+                ),
+            )
+            submission_id=cursor.lastrowid
+            db.executemany(
+                'INSERT INTO vehicle_fitment_submission_lamps('
+                'submission_id,position,bulb_type,socket_type) VALUES (?,?,?,?)',
+                [
+                    (submission_id,lamp['position'],lamp['bulb_type'],lamp['socket_type'])
+                    for lamp in submission['lamps']
+                ],
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        flash(
+            'Araç öneriniz #{} numarasıyla incelemeye alındı. Bilgi onaylanana kadar katalogda gösterilmez.'.format(submission_id),
+            'success',
+        )
+        return redirect(url_for('vehicle_lighting_catalog')+'#vehicle-fitment-suggestion')
+
     brands=get_db().execute(
         'SELECT DISTINCT vbr.id,vbr.name FROM vehicle_brands vbr '
         'JOIN vehicle_models vm ON vm.brand_id=vbr.id '
@@ -3690,6 +3886,183 @@ def vehicle_lighting_catalog():
     return render_template(
         'vehicle_lighting.html',vehicle_brands=brands,
         light_positions=VEHICLE_LIGHT_POSITIONS,
+        light_technologies=VEHICLE_LIGHT_TECHNOLOGIES,
+        light_optics=VEHICLE_LIGHT_OPTICS,
+        equipment_types=VEHICLE_SUBMISSION_EQUIPMENT_TYPES,
+    )
+
+@app.route('/admin/araclar/oneri',methods=['GET','POST'])
+@admin_required
+def admin_vehicle_fitment_submissions():
+    db=get_db()
+    if request.method=='POST':
+        action=request.form.get('action','')
+        if action not in {'save','convert','reject'}:
+            abort(400)
+        submission_id=vehicle_catalog_id('submission_id')
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            old=db.execute(
+                'SELECT * FROM vehicle_fitment_submissions WHERE id=?',(submission_id,)
+            ).fetchone()
+            if not old:
+                abort(404)
+            if old['status']!='pending':
+                abort(409)
+            if action=='reject':
+                reason=request.form.get('rejection_reason','').strip()
+                if not reason or len(reason)>1000:
+                    abort(400)
+                actor=current_user()
+                db.execute(
+                    "UPDATE vehicle_fitment_submissions SET status='rejected',reviewed_by=?,"
+                    'reviewed_at=CURRENT_TIMESTAMP,rejection_reason=?,updated_at=CURRENT_TIMESTAMP '
+                    'WHERE id=?',
+                    (actor['id'],reason,submission_id),
+                )
+                record_admin_audit(
+                    db,'vehicle_fitment_submission_rejected','vehicle_fitment_submission',
+                    submission_id,dict(old),{'status':'rejected','rejection_reason':reason},
+                )
+                success_message='Araç önerisi reddedildi; kayıt geçmişte korundu.'
+            else:
+                submission=vehicle_fitment_submission_form_data()
+                db.execute(
+                    'UPDATE vehicle_fitment_submissions SET brand_name=?,model_name=?,'
+                    'production_year=?,body_code=?,configuration_name=?,headlight_technology=?,'
+                    'headlight_optics=?,equipment_type=?,source_name=?,source_url=?,notes=?,'
+                    'updated_at=CURRENT_TIMESTAMP WHERE id=?',
+                    (
+                        submission['brand_name'],submission['model_name'],
+                        submission['production_year'],submission['body_code'],
+                        submission['configuration_name'],submission['headlight_technology'],
+                        submission['headlight_optics'],submission['equipment_type'],
+                        submission['source_name'],submission['source_url'],submission['notes'],
+                        submission_id,
+                    ),
+                )
+                db.execute(
+                    'DELETE FROM vehicle_fitment_submission_lamps WHERE submission_id=?',
+                    (submission_id,),
+                )
+                db.executemany(
+                    'INSERT INTO vehicle_fitment_submission_lamps('
+                    'submission_id,position,bulb_type,socket_type) VALUES (?,?,?,?)',
+                    [
+                        (submission_id,lamp['position'],lamp['bulb_type'],lamp['socket_type'])
+                        for lamp in submission['lamps']
+                    ],
+                )
+                if action=='save':
+                    record_admin_audit(
+                        db,'vehicle_fitment_submission_updated','vehicle_fitment_submission',
+                        submission_id,dict(old),submission,
+                    )
+                    success_message='Öneri düzenlendi ve inceleme bekliyor.'
+                else:
+                    if submission['equipment_type'] not in {'factory','optional'}:
+                        db.rollback()
+                        flash('Kataloğa taslak aktarmadan önce donanımın fabrika çıkışı mı opsiyonel mi olduğunu seçin.','error')
+                        return redirect(url_for('admin_vehicle_fitment_submissions'))
+                    matching_bodies=matching_vehicle_bodies(db,submission)
+                    if not matching_bodies:
+                        db.rollback()
+                        flash('Bu marka, model, yıl ve kasa kataloğa tam eşleşmiyor. Önce araç kataloğunu düzenleyin.','error')
+                        return redirect(url_for('admin_vehicle_fitment_submissions'))
+                    if len(matching_bodies)>1:
+                        db.rollback()
+                        flash('Birden fazla katalog kasası eşleşti. Kayıtları ayırmadan önce araç kataloğunu düzenleyin.','error')
+                        return redirect(url_for('admin_vehicle_fitment_submissions'))
+                    body_id=matching_bodies[0]['id']
+                    config_cursor=db.execute(
+                        'INSERT INTO vehicle_light_configurations('
+                        'vehicle_body_id,configuration_name,configuration_key,headlight_technology,'
+                        'headlight_optics,equipment_type,source_name,source_url,notes) '
+                        "VALUES (?,?,?,?,?,?,?,?,?)",
+                        (
+                            body_id,submission['configuration_name'],
+                            vehicle_catalog_key(submission['configuration_name']),
+                            submission['headlight_technology'],submission['headlight_optics'],
+                            submission['equipment_type'],submission['source_name'],
+                            submission['source_url'],submission['notes'],
+                        ),
+                    )
+                    configuration_id=config_cursor.lastrowid
+                    db.executemany(
+                        'INSERT INTO vehicle_light_bulbs('
+                        'configuration_id,position,bulb_type,socket_type) VALUES (?,?,?,?)',
+                        [
+                            (configuration_id,lamp['position'],lamp['bulb_type'],lamp['socket_type'])
+                            for lamp in submission['lamps']
+                        ],
+                    )
+                    actor=current_user()
+                    db.execute(
+                        "UPDATE vehicle_fitment_submissions SET status='converted',reviewed_by=?,"
+                        'reviewed_at=CURRENT_TIMESTAMP,resulting_configuration_id=?,'
+                        'updated_at=CURRENT_TIMESTAMP WHERE id=?',
+                        (actor['id'],configuration_id,submission_id),
+                    )
+                    record_admin_audit(
+                        db,'vehicle_lighting_draft_from_submission','vehicle_light_configuration',
+                        configuration_id,None,{
+                            'vehicle_body_id':body_id,
+                            'configuration_name':submission['configuration_name'],
+                            'verification_status':'unverified',
+                            'submission_id':submission_id,
+                        },
+                    )
+                    record_admin_audit(
+                        db,'vehicle_fitment_submission_converted','vehicle_fitment_submission',
+                        submission_id,dict(old),{
+                            'status':'converted','resulting_configuration_id':configuration_id,
+                        },
+                    )
+                    success_message='Öneri katalogda doğrulanmamış taslak oldu. Kaynak doğrulaması ve süper yönetici onayı olmadan yayımlanmaz.'
+            db.commit()
+        except sqlite3.IntegrityError:
+            db.rollback()
+            flash('Kayıt çakışması var. Marka/model/kasa veya donanım adı tekrarını kontrol edin.','error')
+            return redirect(url_for('admin_vehicle_fitment_submissions'))
+        except Exception:
+            db.rollback()
+            raise
+        flash(success_message,'success')
+        return redirect(url_for('admin_vehicle_fitment_submissions'))
+
+    status=request.args.get('status','pending')
+    if status not in {'pending','converted','rejected','all'}:
+        abort(400)
+    sql=(
+        'SELECT vfs.*,vlc.vehicle_body_id resulting_body_id FROM vehicle_fitment_submissions vfs '
+        'LEFT JOIN vehicle_light_configurations vlc ON vlc.id=vfs.resulting_configuration_id'
+    )
+    params=[]
+    if status!='all':
+        sql+=' WHERE vfs.status=?'
+        params.append(status)
+    submissions=db.execute(
+        sql+' ORDER BY CASE vfs.status WHEN \'pending\' THEN 0 ELSE 1 END,vfs.created_at DESC,vfs.id DESC',
+        params,
+    ).fetchall()
+    lamps_by_submission={}
+    matching_by_submission={}
+    for submission in submissions:
+        lamps_by_submission[submission['id']]=db.execute(
+            'SELECT * FROM vehicle_fitment_submission_lamps WHERE submission_id=? ORDER BY position',
+            (submission['id'],),
+        ).fetchall()
+        if submission['status']=='pending':
+            matching_by_submission[submission['id']]=matching_vehicle_bodies(db,submission)
+    return render_template(
+        'admin/vehicle_fitment_submissions.html',submissions=submissions,
+        lamps_by_submission=lamps_by_submission,
+        matching_by_submission=matching_by_submission,
+        statuses={'pending':'İncelemede','converted':'Doğrulanmamış taslağa aktarıldı','rejected':'Reddedildi'},
+        selected_status=status,light_positions=VEHICLE_LIGHT_POSITIONS,
+        light_technologies=VEHICLE_LIGHT_TECHNOLOGIES,
+        light_optics=VEHICLE_LIGHT_OPTICS,
+        equipment_types=VEHICLE_SUBMISSION_EQUIPMENT_TYPES,
     )
 
 @app.route('/api/arac-aydinlatma/marka/<int:brand_id>/modeller')

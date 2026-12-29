@@ -18,7 +18,7 @@
     </a>
     <nav class="admin-nav" aria-label="Yönetim menüsü">
       {% if 'dashboard' in admin_permissions %}<a href="/admin" {% if request.path=='/admin' %}aria-current="page"{% endif %}>Genel Bakış</a>{% endif %}
-      {% if 'products' in admin_permissions %}<a href="/admin/urunler">Ürün Yönetimi</a><a href="/admin/kategoriler">Kategoriler</a><a href="/admin/araclar">Araç Kataloğu</a>{% endif %}
+      {% if 'products' in admin_permissions %}<a href="/admin/urunler">Ürün Yönetimi</a><a href="/admin/kategoriler">Kategoriler</a><a href="/admin/araclar">Araç Kataloğu</a><a href="/admin/araclar/oneri">Araç önerileri</a>{% endif %}
       {% if 'stock' in admin_permissions %}<a href="/admin/stok-hareketleri">Stok Hareketleri</a>{% endif %}
       {% if 'orders' in admin_permissions %}<a href="/admin/siparisler">Siparişler{% if admin_notifications.orders %}<span class="nav-count">{{admin_notifications.orders}}</span>{% endif %}</a>{% endif %}
       {% if 'customers' in admin_permissions %}<a href="/admin/musteriler">Müşteriler</a>{% endif %}

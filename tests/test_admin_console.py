@@ -300,6 +300,152 @@ class AdminConsoleTests(unittest.TestCase):
             self.assertEqual(tuple(status),('unverified',None,None))
             self.assertEqual(get_db().execute('PRAGMA foreign_key_check').fetchall(),[])
 
+    def test_guest_fitment_suggestion_stays_private_until_review_and_separate_approval(self):
+        guest=flask_app.test_client()
+        public_page=guest.get('/arac-aydinlatma')
+        self.assertEqual(public_page.status_code,200)
+        form_data={
+            'brand_name':'Suggestion Marka','model_name':'Suggestion Model',
+            'production_year':'2015','body_code':'SUG-1',
+            'configuration_name':'Standart donanım',
+            'headlight_technology':'Bilinmiyor','headlight_optics':'unknown',
+            'equipment_type':'unknown','source_name':'Kullanıcı kaynağı',
+            'source_url':'https://example.test/user-submission','notes':'Kontrol edilmeli.',
+            'lamp_position':['low_beam','high_beam'],
+            'lamp_type':['H7','H1'],'lamp_socket':['PX26d','P14.5s'],
+            'csrf_token':self.csrf(public_page),
+        }
+        response=guest.post('/arac-aydinlatma',data=form_data)
+        self.assertEqual(response.status_code,302)
+        self.assertIn('#vehicle-fitment-suggestion',response.location)
+        with flask_app.app_context():
+            submission=get_db().execute(
+                'SELECT id,status,submitter_user_id,reviewed_by,resulting_configuration_id '
+                'FROM vehicle_fitment_submissions ORDER BY id DESC LIMIT 1'
+            ).fetchone()
+            self.assertEqual(tuple(submission)[1:],('pending',None,None,None))
+            submission_id=submission['id']
+            self.assertEqual(get_db().execute(
+                'SELECT COUNT(*) FROM vehicle_fitment_submission_lamps WHERE submission_id=?',
+                (submission_id,),
+            ).fetchone()[0],2)
+        self.assertIn(
+            b'Kabul, yaln\xc4\xb1zca ayr\xc4\xb1 do\xc4\x9frulama',
+            self.client.get('/admin/araclar/oneri').data,
+        )
+
+        save_data=dict(form_data)
+        save_data.update({
+            'submission_id':str(submission_id),'action':'save',
+            'configuration_name':'Yönetici düzenlemesi',
+            'csrf_token':self.token_for_admin_post(),
+        })
+        self.assertEqual(self.client.post('/admin/araclar/oneri',data=save_data).status_code,302)
+        with flask_app.app_context():
+            edited=get_db().execute(
+                'SELECT status,configuration_name FROM vehicle_fitment_submissions WHERE id=?',
+                (submission_id,),
+            ).fetchone()
+            self.assertEqual(tuple(edited),('pending','Yönetici düzenlemesi'))
+
+        conversion_data=dict(save_data)
+        conversion_data.update({
+            'action':'convert',
+            'csrf_token':self.token_for_admin_post(),'equipment_type':'factory',
+        })
+        self.assertEqual(
+            self.client.post('/admin/araclar/oneri',data=conversion_data).status_code,
+            302,
+        )
+        with flask_app.app_context():
+            self.assertEqual(get_db().execute(
+                'SELECT status FROM vehicle_fitment_submissions WHERE id=?',(submission_id,)
+            ).fetchone()['status'],'pending')
+
+        token=self.token_for_admin_post()
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'add_brand','name':'Suggestion Marka',
+        })
+        with flask_app.app_context():
+            brand_id=get_db().execute(
+                'SELECT id FROM vehicle_brands WHERE name=?',('Suggestion Marka',)
+            ).fetchone()['id']
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'add_model','brand_id':brand_id,
+            'name':'Suggestion Model',
+        })
+        with flask_app.app_context():
+            model_id=get_db().execute(
+                'SELECT id FROM vehicle_models WHERE brand_id=?',(brand_id,)
+            ).fetchone()['id']
+        self.client.post('/admin/araclar',data={
+            'csrf_token':token,'action':'add_body','model_id':model_id,'body_code':'SUG-1',
+            'production_year_from':'2014','production_year_to':'2016',
+        })
+        conversion_data['csrf_token']=self.token_for_admin_post()
+        self.assertEqual(
+            self.client.post('/admin/araclar/oneri',data=conversion_data).status_code,
+            302,
+        )
+        with flask_app.app_context():
+            submission=get_db().execute(
+                'SELECT status,resulting_configuration_id FROM vehicle_fitment_submissions WHERE id=?',
+                (submission_id,),
+            ).fetchone()
+            self.assertEqual(submission['status'],'converted')
+            config=get_db().execute(
+                'SELECT * FROM vehicle_light_configurations WHERE id=?',
+                (submission['resulting_configuration_id'],),
+            ).fetchone()
+            self.assertEqual(
+                (config['verification_status'],config['verified_at'],config['approved_at'],config['approved_by']),
+                ('unverified',None,None,None),
+            )
+            body_id=config['vehicle_body_id']
+            self.assertEqual(get_db().execute(
+                'SELECT COUNT(*) FROM vehicle_light_bulbs WHERE configuration_id=?',(config['id'],)
+            ).fetchone()[0],2)
+        public_url='/api/arac-aydinlatma/kasa/{}'.format(body_id)
+        self.assertEqual(guest.get(public_url).get_json()['configurations'],[])
+        review_page=self.client.get('/admin/araclar/oneri?status=converted')
+        self.assertEqual(review_page.status_code,200)
+        self.assertIn(b'Do\xc4\x9frulanmam\xc4\xb1\xc5\x9f katalog tasla\xc4\x9f\xc4\xb1n\xc4\xb1 incele',review_page.data)
+
+        config_id=config['id']
+        self.client.post('/admin/araclar/{}/aydinlatma'.format(body_id),data={
+            'csrf_token':self.token_for_admin_post(),'action':'verify_configuration',
+            'configuration_id':config_id,'verified_at':date.today().isoformat(),
+        })
+        self.client.post('/admin/araclar/{}/aydinlatma'.format(body_id),data={
+            'csrf_token':self.token_for_admin_post(),'action':'approve_configuration',
+            'configuration_id':config_id,
+        })
+        self.assertEqual(len(guest.get(public_url).get_json()['configurations']),1)
+
+        rejected_data=dict(form_data)
+        rejected_data.update({
+            'brand_name':'Rejected Suggestion Make','model_name':'Rejected Model',
+            'configuration_name':'Unverified variant',
+            'source_url':'',
+            'csrf_token':self.csrf(guest.get('/arac-aydinlatma')),
+        })
+        self.assertEqual(guest.post('/arac-aydinlatma',data=rejected_data).status_code,302)
+        with flask_app.app_context():
+            rejected_id=get_db().execute(
+                'SELECT id FROM vehicle_fitment_submissions WHERE brand_name=?',
+                ('Rejected Suggestion Make',),
+            ).fetchone()['id']
+        self.assertEqual(self.client.post('/admin/araclar/oneri',data={
+            'csrf_token':self.token_for_admin_post(),'submission_id':rejected_id,
+            'action':'reject','rejection_reason':'Kaynak doğrulanamadı.',
+        }).status_code,302)
+        with flask_app.app_context():
+            rejected=get_db().execute(
+                'SELECT status,rejection_reason,resulting_configuration_id '
+                'FROM vehicle_fitment_submissions WHERE id=?',(rejected_id,),
+            ).fetchone()
+            self.assertEqual(tuple(rejected),('rejected','Kaynak doğrulanamadı.',None))
+
     def test_staff_routes_require_super_admin(self):
         db_token=self.token_for_admin_post()
         response=self.client.post('/admin/roles/create',data={
